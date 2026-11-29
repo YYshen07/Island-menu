@@ -115,6 +115,8 @@ No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/App
   anything newer than the 26.0 SDK needs an `#available` check, and everything from the 27.3 SDK (ActivityKit,
   `AlertMonitor`) sits behind `#available(macOS 27.3, *)`. `Package.swift` pins the SDK stamp in the binary to
   27.0 (`sdkStamp`); SwiftPM would otherwise write the deployment target there. The widget extension stays 27.3.
+- The panel is resized before the open state changes and shrunk only after the closing animation; if the resize
+  and `isOpen` land in the same SwiftUI update, the card animates from the panel's top-left corner (fixed in 1.0.2).
 - Island clicks are handled by `NSEvent` monitors in `IslandController`, not SwiftUI gestures; the
   closed panel is fully transparent and SwiftUI would never see the click.
 - The fast sampling loop must only run while the card is open. Closed, only the 60 s activity tick runs.

@@ -92,6 +92,10 @@ final class IslandController {
             engine.retainLive()
             if island?.style == .island { _ = interceptsIslandClicks }
             layout(open: true)
+            // The content has to settle in the enlarged panel before the open state changes.
+            // Otherwise the resize joins the opening animation and the card grows out of the
+            // panel's top-left corner instead of out of the island.
+            panel.contentView?.layoutSubtreeIfNeeded()
             panel.makeKey()
             state.isMounted = true
             state.isOpen = true

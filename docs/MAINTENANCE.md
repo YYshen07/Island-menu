@@ -3,7 +3,7 @@
 写给以后要升级或排查问题的人（包括我自己和 AI 助手）。README 讲的是"它能做什么"，这里讲的是"它是怎么做的、怎么改、坏了去哪看"。
 日常开发的命令和约定在仓库根目录的 `AGENTS.md`，两份互补：`AGENTS.md` 是速查，这里是背景和流程。
 
-状态：1.0.0 于 2026-11-27 发布；1.0.1 把最低系统版本从 macOS 27.0 降到 26.0。只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。
+状态：1.0.0 于 2026-11-27 发布；1.0.1 把最低系统版本从 macOS 27.0 降到 26.0；1.0.2 修复面板从左上角展开。只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。
 
 ## 1. 整体结构
 
@@ -33,7 +33,7 @@
 ### 一次展开面板发生了什么
 
 1. 点击被 `IslandController` 的事件监听捕获（不是 SwiftUI 手势，因为收起时窗口是全透明的）。
-2. `setOpen(true)`：窗口放大，`state.isMounted = true` 挂载 `CardView`，`MetricsEngine.retainLive()` 启动每秒一次的快速采样。
+2. `setOpen(true)`：窗口放大并立刻让内容按新尺寸排一次版（`layoutSubtreeIfNeeded`），然后才改 `isOpen`；少了这一步，窗口尺寸的变化会混进展开动画，面板就从窗口左上角而不是灵动岛长出来。接着`state.isMounted = true` 挂载 `CardView`，`MetricsEngine.retainLive()` 启动每秒一次的快速采样。
 3. `MachineSection` 创建 `MachineScene`，加载对应机型的 USDZ，贴贴纸。
 4. 收起：动画结束后卸载 `CardView`、停止快速采样、释放模型，并调用 `malloc_zone_pressure_relief` 把内存还给系统。
 
@@ -159,6 +159,7 @@ swift build
 | 充电上限设不上 | 面板电池栏会显示系统返回的错误；`ChargeLimiter.isSupported` |
 | 开盖屏幕壁纸不对 | `plutil -p ~/Library/Application\ Support/com.apple.wallpaper/Store/Index.plist` 看 `Provider` 是什么 |
 | 机模某个部件不动 / 不变色 | 节点名是否和模型里的一致（`check_island_model.py`） |
+| 展开 / 收起的起点不在灵动岛 | `IslandController.setOpen` 里窗口尺寸和 `isOpen` 是否在同一次更新里变了；用 `--pin` 启动，`pkill -USR1` 触发，同时 `screencapture -l` 连拍面板窗口看中间帧 |
 | 收起后 CPU 偏高 | `sample <pid> 10`，看 `dev.yan.islandmenu.fans` 和 `.alerts` 两个队列各占多少 |
 | 收起后内存偏高 | `footprint <pid>`；`heap <pid>` 看是不是面板没有卸载 |
 | 崩溃 | `~/Library/Logs/DiagnosticReports/` 里找 IslandMenu |

@@ -30,7 +30,8 @@ enum IslandStyle: String, CaseIterable {
 }
 
 /// Where the island or notch sits. macOS has no API for the island's live size (it widens for
-/// live activities), so the pill is derived from the camera cutout plus margins measured on Mac17,13.
+/// live activities), so the pill here is an estimate, the camera cutout plus margins measured on
+/// Mac17,13 with an activity showing; `IslandProbe` measures the real one when the card moves.
 /// A notch is exactly the cutout the screen reports.
 struct IslandGeometry {
     /// Gap between the top of the screen and the top of the pill.
@@ -51,6 +52,8 @@ struct IslandGeometry {
     let style: IslandStyle
     /// Pill or notch size in points.
     let size: CGSize
+    /// Width of the pill with nothing in it, which is the camera cutout; nil when unknown.
+    let restingWidth: CGFloat?
     /// Horizontal centre in screen coordinates.
     let midX: CGFloat
     /// Top edge of the screen in screen coordinates.
@@ -73,6 +76,7 @@ struct IslandGeometry {
         if let left = screen.auxiliaryTopLeftArea?.width, let right = screen.auxiliaryTopRightArea?.width, safeTop > 0 {
             cutout = screen.frame.width - left - right
         }
+        restingWidth = style == .island ? cutout : nil
         switch style {
         case .island:
             isSimulated = false

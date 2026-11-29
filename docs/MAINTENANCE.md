@@ -3,7 +3,7 @@
 写给以后要升级或排查问题的人（包括我自己和 AI 助手）。README 讲的是"它能做什么"，这里讲的是"它是怎么做的、怎么改、坏了去哪看"。
 日常开发的命令和约定在仓库根目录的 `AGENTS.md`，两份互补：`AGENTS.md` 是速查，这里是背景和流程。
 
-状态：1.0.0 于 2026-11-27 发布；1.0.1 把最低系统版本从 macOS 27.0 降到 26.0；1.0.2 修复面板从左上角展开。只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。
+状态：1.0.0 于 2026-11-27 发布；1.0.1 把最低系统版本从 macOS 27.0 降到 26.0；1.0.2 修复面板从左上角展开、按灵动岛的实际大小展开收起、"满充"选不上。只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。
 
 ## 1. 整体结构
 
@@ -46,7 +46,8 @@
 ### 灵动岛与刘海
 
 - `IslandStyle` 两种版式。系统的屏幕接口对药丸和刘海报告的是同样的数据，所以**用有没有 logo 灯来区分**（只有 PROLED 机型有）。
-- 灵动岛的实际宽度没有接口可查，药丸尺寸是"摄像头开孔宽度 + 两侧各 30 pt"估出来的，数值是在 Mac17,13 上量的。
+- 灵动岛的宽度会变：空闲时就是摄像头开孔（本机 59 pt，居中），有实时活动时变宽而且不居中（本机约 129 pt，偏右 3 pt）。没有接口可查，但灵动岛所在的窗口（MenuBarAgent 的全屏窗口）只在灵动岛当前形状内参与窗口命中测试，所以 `IslandProbe` 用 `NSWindow.windowNumber(at:)` 二分找左右边缘，一次探测约 0.03 ms，不需要任何权限。展开前、收起前各量一次，面板就从当时的灵动岛长出来、缩回去；点击是否落在灵动岛上也用它判断。
+- 量不到时（找不到那个窗口）退回估算值：动画用摄像头开孔宽度，点击用"开孔宽度 + 两侧各 30 pt"的药丸（`IslandGeometry`，数值是在 Mac17,13 上有实时活动时量的）。高度和上下位置一直用估算值。
 - **系统灵动岛画在所有窗口之上**，我们的面板盖不住它。所以灵动岛版式下面板上移并留黑边；刘海版式下面板直接贴顶。
 - 点击拦截（`IslandClickTap`）用事件监听拦截灵动岛区域的点击，不让系统卡片弹出，需要辅助功能权限。
 
@@ -86,6 +87,7 @@
 ### 充电上限
 
 - 用的是 macOS 自带的充电上限（私有类 `PowerUISmartChargeClient`，`setMCLLimit:error:`），不需要 root。只支持 80 / 85 / 90 / 95 / 100。
+- 三种模式在系统里的读数（`getMCLLimitWithError:` / `isMCLCurrentlyEnabled:`）：自动 = 100 / 0，养护 = 上限 / 1，满充（`temporarilyDisableMCL:` 之后）= **100 / 3**。满充时读到的上限也是 100，只能靠状态 3 和自动区分；1.0.2 之前把它当成了自动，表现为"满充"选了又跳回"自动"。
 - AlDente 那一类工具用的旧 SMC 充电键（`CH0B`、`CH0C`、`CHTE`）在这台机器上不存在。
 
 ### logo 灯
@@ -156,10 +158,10 @@ swift build
 | 风扇栏显示"安装组件" | 应用是否从 `/Applications` 运行；「登录项与扩展」里是否批准；`pgrep -lf IslandMenuHelper` |
 | 风扇不听指挥 | `log show --last 5m --predicate 'process == "IslandMenuHelper"'`；签名的团队 ID 是否和 `teamIdentifier` 一致 |
 | logo 灯没反应 | `refs/logoctl/.build/release/logoctl status --json` 看实际输出 |
-| 充电上限设不上 | 面板电池栏会显示系统返回的错误；`ChargeLimiter.isSupported` |
+| 充电上限设不上 / 模式选了跳回去 | 面板电池栏会显示系统返回的错误；`ChargeLimiter.isSupported`；`ChargeLimiter.refresh` 里上限和状态的读数是否还是"充电上限"一节里那三组 |
 | 开盖屏幕壁纸不对 | `plutil -p ~/Library/Application\ Support/com.apple.wallpaper/Store/Index.plist` 看 `Provider` 是什么 |
 | 机模某个部件不动 / 不变色 | 节点名是否和模型里的一致（`check_island_model.py`） |
-| 展开 / 收起的起点不在灵动岛 | `IslandController.setOpen` 里窗口尺寸和 `isOpen` 是否在同一次更新里变了；用 `--pin` 启动，`pkill -USR1` 触发，同时 `screencapture -l` 连拍面板窗口看中间帧 |
+| 展开 / 收起的起点不在灵动岛或大小对不上 | `IslandProbe` 量到的宽度（空闲和有提醒时各试一次）；`IslandController.setOpen` 里窗口尺寸和 `isOpen` 是否在同一次更新里变了；用 `--pin` 启动，`pkill -USR1` 触发，同时 `screencapture -l` 连拍面板窗口看中间帧 |
 | 收起后 CPU 偏高 | `sample <pid> 10`，看 `dev.yan.islandmenu.fans` 和 `.alerts` 两个队列各占多少 |
 | 收起后内存偏高 | `footprint <pid>`；`heap <pid>` 看是不是面板没有卸载 |
 | 崩溃 | `~/Library/Logs/DiagnosticReports/` 里找 IslandMenu |

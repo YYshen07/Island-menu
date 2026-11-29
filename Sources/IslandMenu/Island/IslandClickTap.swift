@@ -8,7 +8,7 @@ import ApplicationServices
 final class IslandClickTap {
     /// How far past the pill the intercepted strip reaches on each side. The system island grows
     /// sideways for live activities and has no API for its width.
-    private static let sideMargin: CGFloat = 22
+    static let sideMargin: CGFloat = 22
 
     private var tap: CFMachPort?
     private var swallowingRelease = false
@@ -45,12 +45,18 @@ final class IslandClickTap {
         hitRect = CGRect(x: pill.minX, y: primaryHeight - island.screenTop, width: pill.width, height: island.screenTop - pill.minY)
     }
 
+    /// The strip is wide enough for a grown island; at rest most of it is ordinary menu bar.
+    private func isOnIsland(_ location: CGPoint) -> Bool {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return IslandProbe.contains(NSPoint(x: location.x, y: primaryHeight - location.y)) ?? true
+    }
+
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
-        case .leftMouseDown where hitRect.contains(event.location):
+        case .leftMouseDown where hitRect.contains(event.location) && isOnIsland(event.location):
             swallowingRelease = true
             DispatchQueue.main.async { [weak self] in self?.onClick() }
             return true

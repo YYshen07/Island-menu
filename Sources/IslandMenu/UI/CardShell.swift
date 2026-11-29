@@ -127,6 +127,7 @@ struct IslandRootView: View {
                 .opacity(surfaceVisible ? 1 : 0)
                 .animation(open ? .easeOut(duration: 0.08) : .easeIn(duration: 0.12).delay(0.3), value: open)
                 .padding(.top, topInset)
+                .offset(x: open ? 0 : state.islandOffset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .animation(Theme.spring, value: open)
                 .onPreferenceChange(ContentHeightKey.self) { if $0 > 0 { contentHeight = $0 } }

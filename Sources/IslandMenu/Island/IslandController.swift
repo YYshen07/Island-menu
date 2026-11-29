@@ -14,6 +14,8 @@ final class IslandState: ObservableObject {
     /// once the closing animation has finished.
     @Published var isMounted = false
     @Published var islandSize = CGSize(width: 120, height: 32)
+    /// How far the closed shape's centre is from the screen's; the system island grows unevenly.
+    @Published var islandOffset: CGFloat = 0
     /// Pill or notch, and where the closed shape and the open card start below the screen's top edge.
     @Published var style = IslandStyle.island
     var topInset: CGFloat = 0
@@ -100,6 +102,8 @@ final class IslandController {
             state.isMounted = true
             state.isOpen = true
         } else {
+            // The island may have changed while the card was open; shrink into what is there now.
+            measureIsland()
             state.isOpen = false
             let shrink = DispatchWorkItem { [weak self] in
                 self?.layout(open: false)
@@ -125,11 +129,29 @@ final class IslandController {
         state.cardTopInset = island.cardTopInset
         state.drawsNotch = island.isSimulated
         state.style = island.style
-        state.islandSize = island.size
+        measureIsland()
         guard open ?? state.isOpen else { return panel.setFrame(island.closedFrame, display: true) }
         let width = Self.cardWidth + Self.shadowMargin * 2
         let height = screen.frame.height - Self.bottomMargin
         panel.setFrame(NSRect(x: island.midX - width / 2, y: island.screenTop - height, width: width, height: height), display: true)
+    }
+
+    /// Sets the closed shape the card morphs out of and back into. The system island is narrow at
+    /// rest and wider, off centre, while it shows a live activity, so it is measured each time.
+    private func measureIsland() {
+        guard let island else { return }
+        var width = island.size.width, offset: CGFloat = 0
+        if island.style == .island {
+            if let extent = IslandProbe.extent(around: NSPoint(x: island.midX, y: island.pillFrame.midY)) {
+                width = extent.upperBound - extent.lowerBound
+                offset = (extent.lowerBound + extent.upperBound) / 2 - island.midX
+            } else {
+                width = island.restingWidth ?? width
+            }
+        }
+        let size = CGSize(width: width, height: island.size.height)
+        if state.islandSize != size { state.islandSize = size }
+        if state.islandOffset != offset { state.islandOffset = offset }
     }
 
     func toggle() {
@@ -165,10 +187,18 @@ final class IslandController {
         }
     }
 
+    /// The system island as it is now when that can be told, otherwise the estimated pill.
+    private func isOnIsland(_ point: NSPoint) -> Bool {
+        guard let island else { return false }
+        let strip = island.pillFrame.insetBy(dx: -IslandClickTap.sideMargin, dy: 0)
+        guard island.style == .island, strip.contains(point) else { return island.pillFrame.contains(point) }
+        return IslandProbe.contains(point) ?? island.pillFrame.contains(point)
+    }
+
     /// Returns true when the click was consumed (it toggled or dismissed the card).
     private func handleClick(at point: NSPoint) -> Bool {
         guard let island else { return false }
-        if island.pillFrame.contains(point) {
+        if isOnIsland(point) {
             toggle()
             return true
         }

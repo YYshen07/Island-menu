@@ -78,6 +78,7 @@ No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/App
   activity shows headline numbers and links to `islandmenu://panel`, which opens the overlay card.
 - The system island draws above every window level; the overlay card cannot cover it.
 - Charge limit: `PowerUISmartChargeClient` (`setMCLLimit:error:`, limits 80/85/90/95/100) works without root.
+  Readings (limit / `isMCLCurrentlyEnabled:`): auto 100 / 0, limited N / 1, lifted for this charge 100 / 3.
   The legacy SMC charge keys (CH0B, CH0C, CHTE) do not exist on this machine.
 - Fans: `FNum` = 2, `F{n}Ac`/`F{n}Mn`/`F{n}Mx`/`F{n}Tg` are `flt`, mode key is lowercase `F{n}md` (ui8). Writing needs root.
 - Logo light: hardware fades via `LEPWMFactorFadeDuration` + `DisplayLogicalState`; per-frame brightness
@@ -117,6 +118,9 @@ No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/App
   27.0 (`sdkStamp`); SwiftPM would otherwise write the deployment target there. The widget extension stays 27.3.
 - The panel is resized before the open state changes and shrunk only after the closing animation; if the resize
   and `isOpen` land in the same SwiftUI update, the card animates from the panel's top-left corner (fixed in 1.0.2).
+- The system island changes size: 59 pt (the camera cutout) at rest, about 129 pt and off centre with a live
+  activity. `IslandProbe` measures it by window hit tests (`NSWindow.windowNumber(at:)`, no permission, about
+  0.03 ms a probe) before the card opens and before it closes, and decides whether a click is on the island.
 - Island clicks are handled by `NSEvent` monitors in `IslandController`, not SwiftUI gestures; the
   closed panel is fully transparent and SwiftUI would never see the click.
 - The fast sampling loop must only run while the card is open. Closed, only the 60 s activity tick runs.

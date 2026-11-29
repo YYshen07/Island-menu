@@ -17,6 +17,9 @@ final class ChargeLimiter: ObservableObject {
     static let shared = ChargeLimiter()
     private static let noLimit = 100
     private static let enabledState: UInt64 = 1
+    /// The limit is lifted until the battery is full. The system then reports a limit of 100, the
+    /// same as with no limit at all, so only this state tells the two apart.
+    private static let liftedState: UInt64 = 3
 
     private typealias ErrorOut = UnsafeMutablePointer<NSError?>
     private typealias ReadByte = @convention(c) (AnyObject, Selector, ErrorOut) -> UInt8
@@ -69,7 +72,11 @@ final class ChargeLimiter: ObservableObject {
         if let (readState, stateSelector) = function("isMCLCurrentlyEnabled:", as: ReadWord.self) {
             state = readState(client, stateSelector, &error)
         }
-        mode = limit >= Self.noLimit ? .auto : (state == Self.enabledState ? .care : .full)
+        if state == Self.liftedState {
+            mode = .full
+        } else {
+            mode = limit >= Self.noLimit ? .auto : (state == Self.enabledState ? .care : .full)
+        }
     }
 
     func apply(_ mode: BatteryMode, limit: Int) {
@@ -82,8 +89,9 @@ final class ChargeLimiter: ObservableObject {
             guard let (write, selector) = function("setMCLLimit:error:", as: WriteByte.self) else { return }
             succeeded = write(client, selector, mode == .auto ? UInt8(Self.noLimit) : clamped, &error)
         case .full:
-            // Only meaningful on top of a limit, so make sure one is set first.
-            if self.mode == .auto, let (write, selector) = function("setMCLLimit:error:", as: WriteByte.self) {
+            // Only meaningful on top of a limit, so make sure one is set first. While lifted the
+            // system reports no limit, so this also covers changing the limit to come back to.
+            if self.mode != .care, let (write, selector) = function("setMCLLimit:error:", as: WriteByte.self) {
                 _ = write(client, selector, clamped, &error)
             }
             guard let (lift, selector) = function("temporarilyDisableMCL:", as: Action.self) else { return }

@@ -17,7 +17,7 @@ macOS performance monitor that expands out of the Dynamic Island on the PROLED M
   whole README set, capturing only the card's window (`screencapture -l`), so nothing else on screen leaks in.
   Crop out the network section before publishing: it shows the public and Tailscale IPs.
 - Notch layout on this machine: `--notch` (or settings → 屏幕形态). The cutout here is a 59 pt camera hole, so the
-  app draws a 185 x 32 pt stand-in notch. Not yet run on real notch hardware or on macOS 27.2.
+  app draws a 185 x 32 pt stand-in notch. Not yet run on real notch hardware or on anything older than macOS 27.3.
 - Quit: `pkill -x IslandMenu` (or the menu bar icon → 退出)
 
 No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
@@ -111,8 +111,10 @@ No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/App
 - Two layouts (`IslandStyle`): the Dynamic Island (a floating pill; the card is a floating rounded rectangle and
   the app draws nothing over the island while closed) and the notch (the card hangs from the bezel with a square
   top and concave ears, `CardShape`). Auto-detection uses the logo light: only PROLED machines have one.
-- The deployment target is macOS 27.0 so notch machines on 27.2 can run it; anything from the 27.3 SDK
-  (ActivityKit, `AlertMonitor`) must sit behind `#available(macOS 27.3, *)`.
+- The deployment target is macOS 26.0 (since 1.0.1) so notch machines on macOS 26 and 27.0-27.2 can run it;
+  anything newer than the 26.0 SDK needs an `#available` check, and everything from the 27.3 SDK (ActivityKit,
+  `AlertMonitor`) sits behind `#available(macOS 27.3, *)`. `Package.swift` pins the SDK stamp in the binary to
+  27.0 (`sdkStamp`); SwiftPM would otherwise write the deployment target there. The widget extension stays 27.3.
 - Island clicks are handled by `NSEvent` monitors in `IslandController`, not SwiftUI gestures; the
   closed panel is fully transparent and SwiftUI would never see the click.
 - The fast sampling loop must only run while the card is open. Closed, only the 60 s activity tick runs.

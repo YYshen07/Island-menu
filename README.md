@@ -14,7 +14,7 @@
 |---|---|
 | ![进程、信仰灯与活跃热力图](docs/images/card-bottom.png) | ![从刘海展开的面板](docs/images/notch.png) |
 
-目前只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。刘海版式、另外四款机模和无风扇机型的界面都是在这台机器上模拟验证的，还没有在真正的刘海机型或 macOS 27.2 上运行过；在那些机器上遇到问题欢迎提 issue。
+目前只在 14 寸 M5 Pro（Mac17,13，macOS 27.3）上实际运行过。刘海版式、另外四款机模和无风扇机型的界面都是在这台机器上模拟验证的，还没有在真正的刘海机型或 macOS 27.3 之前的系统（包括 macOS 26）上运行过；在那些机器上遇到问题欢迎提 issue。
 
 ## 功能
 
@@ -153,13 +153,13 @@ Island Menu 适配灵动岛和刘海两种屏幕形态：
 
 从 [Releases](https://github.com/YYshen07/Island-menu/releases) 下载压缩包，解压后将 `Island Menu.app` 拖进「应用程序」再打开。发布包由 Developer ID 签名并经过 Apple 公证。
 
-系统要求：Apple 芯片的 MacBook，macOS 27.0 或更新版本。风扇控制必须从 `/Applications` 运行。
+系统要求：Apple 芯片的 MacBook，macOS 26.0 或更新版本。风扇控制必须从 `/Applications` 运行。
 
 ## 构建
 
 源码构建需要 Xcode 27.3（测试版期间安装在 `/Applications/Xcode-beta.app`）和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
-构建产物最低可在 macOS 27.0 上启动；灵动岛提醒依赖 macOS 27.3 的实时活动，更早的系统上没有提醒，其余功能不变。
+构建产物的最低系统版本是 macOS 26.0；灵动岛提醒依赖 macOS 27.3 的实时活动，更早的系统上没有提醒，其余功能不变。
 
 ```sh
 ./scripts/bundle.sh                 # 生成 build/Island Menu.app

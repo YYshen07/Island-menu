@@ -46,10 +46,10 @@ done
 if [ -n "$IDENTITY" ]; then
     codesign --force --options runtime --timestamp --identifier dev.yan.islandmenu.helper --sign "$IDENTITY" "$HELPER"
     codesign --force --options runtime --timestamp --entitlements Widgets/Widgets.entitlements --sign "$IDENTITY" "$WIDGETS"
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    codesign --force --options runtime --timestamp --entitlements Resources/IslandMenu.entitlements --sign "$IDENTITY" "$APP"
 else
     codesign --force --identifier dev.yan.islandmenu.helper --sign - "$HELPER"
     codesign --force --entitlements Widgets/Widgets.entitlements --sign - "$WIDGETS"
-    codesign --force --sign - "$APP"
+    codesign --force --entitlements Resources/IslandMenu.entitlements --sign - "$APP"
 fi
 echo "$APP"

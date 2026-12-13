@@ -88,7 +88,18 @@ final class AppleCalendarBridge {
     }
 
     private func requestFullAccess() async -> Bool {
-        await withCheckedContinuation { continuation in
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if status == .fullAccess { return true }
+        if status == .denied || status == .restricted {
+            await MainActor.run {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            return false
+        }
+        await MainActor.run { NSApp.activate(ignoringOtherApps: true) }
+        return await withCheckedContinuation { continuation in
             store.requestFullAccessToEvents { granted, _ in
                 continuation.resume(returning: granted)
             }

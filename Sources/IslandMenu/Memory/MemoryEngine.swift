@@ -348,17 +348,15 @@ final class MemoryEngine: ObservableObject {
 
     private func performSummary() async {
         rollDayIfNeeded()
-        let runDateKey = todayKey
         let cfg = settings
-        let pendingOrdered = Array(todayClips.filter { !$0.summarized }.reversed())
-        let batch = selectBatch(from: pendingOrdered, contextLength: cfg.contextLength)
-        guard !batch.isEmpty else { flashToast("暂无待整理记录"); return }
+        let initialPending = todayClips.filter { !$0.summarized }.count
+        guard initialPending > 0 else { flashToast("暂无待整理记录"); return }
 
         isBusy = true
         lastError = nil
         modelStatus = inference.hasOwnedServer ? .inferring : .starting
         if #available(macOS 27.3, *) {
-            (liveActivity as? MemoryLiveActivity)?.showSummarizing(itemCount: batch.count)
+            (liveActivity as? MemoryLiveActivity)?.showSummarizing(itemCount: initialPending)
         }
         defer {
             isBusy = false
@@ -369,49 +367,73 @@ final class MemoryEngine: ObservableObject {
         do {
             let owned = try await inference.ensureReady(settings: cfg)
             modelStatus = .inferring
-            let inputItems = batch.enumerated().map { offset, clip -> InferenceInputItem in
-                let cats = cfg.sensitiveCategories
-                let tags = cfg.customRuleTags
-                let applyRedact = cfg.preCaptureRedaction && (!cats.isEmpty || !tags.isEmpty)
-                let textRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.text ?? "", categories: cats, customTags: tags) : (clip.text ?? "", false)
-                let ocrRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.ocrText ?? "", categories: cats, customTags: tags) : (clip.ocrText ?? "", false)
-                let b64 = ((clip.kind == .image || clip.kind == .pdf) && !ocrRes.hit) ? store.loadImageBase64(for: clip.id) : nil
-                return InferenceInputItem(
-                    index: offset + 1, time: "\(clip.dateKey) \(clip.exactTime)",
-                    count: clip.count, kind: clip.kind, app: clip.app,
-                    text: textRes.text, ocr: ocrRes.text, imageBase64: b64
-                )
+            var totalAffectedIds: [String] = []
+            var totalProcessedClips = 0
+
+            // Drain all pending clips across batches respecting context budget (cap at 8 batches per run).
+            for _ in 0..<8 {
+                try Task.checkCancellation()
+                rollDayIfNeeded()
+                let runDateKey = todayKey
+                let pendingOrdered = Array(todayClips.filter { !$0.summarized }.reversed())
+                let batch = selectBatch(from: pendingOrdered, contextLength: cfg.contextLength)
+                guard !batch.isEmpty else { break }
+                let pendingBefore = pendingOrdered.count
+
+                let inputItems = batch.enumerated().map { offset, clip -> InferenceInputItem in
+                    let cats = cfg.sensitiveCategories
+                    let tags = cfg.customRuleTags
+                    let applyRedact = cfg.preCaptureRedaction && (!cats.isEmpty || !tags.isEmpty)
+                    let textRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.text ?? "", categories: cats, customTags: tags) : (clip.text ?? "", false)
+                    let ocrRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.ocrText ?? "", categories: cats, customTags: tags) : (clip.ocrText ?? "", false)
+                    let b64 = ((clip.kind == .image || clip.kind == .pdf) && !ocrRes.hit) ? store.loadImageBase64(for: clip.id) : nil
+                    return InferenceInputItem(
+                        index: offset + 1, time: "\(clip.dateKey) \(clip.exactTime)",
+                        count: clip.count, kind: clip.kind, app: clip.app,
+                        text: textRes.text, ocr: ocrRes.text, imageBase64: b64
+                    )
+                }
+                let existingCtx = summaries.filter { $0.dateKey == runDateKey }.prefix(12)
+                    .map { ExistingMemoryContext(id: $0.id, title: $0.title, summary: $0.summary) }
+                let drafts = try await inference.summarize(items: inputItems, settings: cfg, existingMemories: existingCtx)
+                let previousSummaries = summaries
+                let previousClips = todayClips
+                let affectedIds = applyDrafts(drafts, batch: batch, dateKey: runDateKey, cfg: cfg)
+                guard !affectedIds.isEmpty else { break }
+
+                guard store.saveSummaries(summaries) else {
+                    summaries = previousSummaries
+                    todayClips = previousClips
+                    lastError = "保存摘要失败，请检查磁盘空间或权限后重试"
+                    modelStatus = .error
+                    if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }
+                    return
+                }
+                if runDateKey == todayKey, !store.saveDayClips(todayKey, todayClips) {
+                    lastError = "摘要已保存，但更新来源状态失败"
+                }
+                updateCalendarDay(runDateKey)
+                totalAffectedIds.append(contentsOf: affectedIds)
+                let pendingAfter = todayClips.filter { !$0.summarized }.count
+                totalProcessedClips += max(0, pendingBefore - pendingAfter)
+                await autoWriteSchedules(for: affectedIds, initialCalendarId: cfg.appleCalendarId)
+                // Stop if no progress was made to prevent infinite looping.
+                if pendingAfter >= pendingBefore || pendingAfter == 0 { break }
             }
-            let existingCtx = summaries.filter { $0.dateKey == runDateKey }.prefix(12)
-                .map { ExistingMemoryContext(id: $0.id, title: $0.title, summary: $0.summary) }
-            let drafts = try await inference.summarize(items: inputItems, settings: cfg, existingMemories: existingCtx)
-            let previousSummaries = summaries
-            let previousClips = todayClips
-            let affectedIds = applyDrafts(drafts, batch: batch, dateKey: runDateKey, cfg: cfg)
-            guard !affectedIds.isEmpty else {
-                modelStatus = owned ? .ready : .external
-                if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }
-                return
-            }
-            // Persist summaries first; if writing fails, roll back so clips remain pending.
-            guard store.saveSummaries(summaries) else {
-                summaries = previousSummaries
-                todayClips = previousClips
-                lastError = "保存摘要失败，请检查磁盘空间或权限后重试"
-                modelStatus = .error
-                if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }
-                return
-            }
-            if runDateKey == todayKey, !store.saveDayClips(todayKey, todayClips) {
-                lastError = "摘要已保存，但更新来源状态失败"
-            }
-            updateCalendarDay(runDateKey)
+
             modelStatus = owned ? .ready : .external
-            if #available(macOS 27.3, *) {
-                let firstTitle = affectedIds.first.flatMap { id in summaries.first(where: { $0.id == id })?.title } ?? ""
-                (liveActivity as? MemoryLiveActivity)?.showCompleted(itemCount: batch.count, cardCount: affectedIds.count, headline: firstTitle)
+            if !totalAffectedIds.isEmpty {
+                if #available(macOS 27.3, *) {
+                    let firstTitle = totalAffectedIds.last.flatMap { id in summaries.first(where: { $0.id == id })?.title } ?? ""
+                    (liveActivity as? MemoryLiveActivity)?.showCompleted(
+                        itemCount: max(totalProcessedClips, 1),
+                        cardCount: Set(totalAffectedIds).count,
+                        headline: firstTitle
+                    )
+                }
+            } else {
+                if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }
             }
-            await autoWriteSchedules(for: affectedIds, initialCalendarId: cfg.appleCalendarId)
         } catch is CancellationError {
             modelStatus = inference.hasOwnedServer ? .ready : .idle
             if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }

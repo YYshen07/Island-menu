@@ -87,9 +87,11 @@ private struct ContentHeightKey: PreferenceKey {
 /// pill when open.
 struct IslandRootView: View {
     @EnvironmentObject private var state: IslandState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentHeight: CGFloat = 600
     private static let bottomGap: CGFloat = 24
     private static let headroom: CGFloat = 6
+    private static let modeSpring = Animation.spring(response: 0.42, dampingFraction: 0.88)
 
     var body: some View {
         GeometryReader { proxy in
@@ -99,22 +101,40 @@ struct IslandRootView: View {
             let topInset = open ? state.cardTopInset : state.topInset
             let header = island.height + state.topInset - state.cardTopInset + Self.headroom
             let limit = proxy.size.height - state.cardTopInset - Self.bottomGap
-            let cardHeight = min(contentHeight + header, limit)
+            let isMemory = state.mode == .memory
+            let targetWidth = isMemory ? IslandController.memoryCardWidth : IslandController.cardWidth
+            let cardHeight = isMemory ? min(640, limit) : min(contentHeight + header, limit)
             let _ = (state.cardHeight = cardHeight)
-            let size = open ? CGSize(width: IslandController.cardWidth, height: cardHeight) : island
+            let size = open ? CGSize(width: targetWidth, height: cardHeight) : island
             let shape = CardShape(notch: notch, radius: open ? Theme.cardRadius : (notch ? NotchMetrics.closedRadius : island.height / 2),
                                   ear: notch ? (open ? NotchMetrics.openEar : NotchMetrics.closedEar) : 0)
             // A notch is black hardware, so the black shape can stay drawn while closed and the card
             // grows straight out of it. The system island has to show through instead.
             let surfaceVisible = open || (notch && state.drawsNotch)
-            cardScrollView
+            ZStack(alignment: .top) {
+                cardScrollView
+                    .opacity(isMemory ? 0 : 1)
+                    .scaleEffect(isMemory ? 0.96 : 1, anchor: .top)
+                    .allowsHitTesting(!isMemory)
+                if state.isMounted && isMemory {
+                    MemoryView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                }
+            }
                 .padding(.top, header)
                 .overlay(alignment: .topLeading) {
                     KeepAwakeButton()
                         .padding(.top, (header - HeaderButton.side) / 2)
                         .padding(.leading, 14)
+                        .opacity(isMemory ? 0 : 1)
+                        .allowsHitTesting(!isMemory)
                 }
-                .overlay(alignment: .topTrailing) { settingsButton(header: header) }
+                .overlay(alignment: .topTrailing) {
+                    settingsButton(header: header)
+                        .opacity(isMemory ? 0 : 1)
+                        .allowsHitTesting(!isMemory)
+                }
                 .opacity(open ? 1 : 0)
                 .allowsHitTesting(open)
                 .frame(width: size.width, height: size.height, alignment: .top)
@@ -122,7 +142,8 @@ struct IslandRootView: View {
                 .clipShape(shape)
                 .overlay(shape.outline.stroke(.white.opacity(open ? 0.1 : 0), lineWidth: 1))
                 .shadow(color: .black.opacity(open ? 0.4 : 0), radius: 30, y: 18)
-                .animation(Theme.spring, value: open)
+                .animation(reduceMotion ? .easeOut(duration: 0.16) : Theme.spring, value: open)
+                .animation(reduceMotion ? .easeOut(duration: 0.16) : Self.modeSpring, value: state.mode)
                 // Closed, the system island must show through, so the surface only exists while open.
                 .opacity(surfaceVisible ? 1 : 0)
                 .animation(open ? .easeOut(duration: 0.08) : .easeIn(duration: 0.12).delay(0.3), value: open)
@@ -155,7 +176,7 @@ struct IslandRootView: View {
     }
 
     private func settingsButton(header: CGFloat) -> some View {
-        Button { state.showSettings() } label: {
+        Button { state.showSettingsTab(nil) } label: {
             Image(systemName: "gearshape.fill").font(.system(size: HeaderButton.glyph)).foregroundStyle(Theme.secondary)
                 .frame(width: HeaderButton.side, height: HeaderButton.side).contentShape(Circle())
         }

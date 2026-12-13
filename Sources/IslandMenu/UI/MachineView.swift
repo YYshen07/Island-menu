@@ -44,16 +44,20 @@ struct MachineSection: View {
         VStack(spacing: 6) {
             ZStack {
                 if let machine {
-                    MachineView(machine: machine, thermal: thermal, fans: engine.snapshot.fans, isActive: state.isOpen, isPartying: keepAwake.isActive)
-                        // One click turns the machine over; a double click opens or closes the lid.
-                        .overlay(Color.clear.contentShape(Rectangle())
-                            .onTapGesture(count: 2) { machine.setLidOpen(!machine.isLidOpen) }
-                            .onTapGesture { machine.flip() })
+                    MachineView(machine: machine, thermal: thermal, fans: engine.snapshot.fans, isActive: state.isOpen && state.mode == .monitor, isPartying: keepAwake.isActive)
                         .onReceive(NotificationCenter.default.publisher(for: .machineCommand)) { note in
                             if note.object as? String == "lid" { machine.setLidOpen(!machine.isLidOpen) } else { machine.flip() }
                         }
                 }
             }
+            // Right click always opens Clipboard Memory, even if a 3D model is unavailable.
+            .overlay(
+                MachineGestureOverlay(
+                    onLeftClick: { machine?.flip() },
+                    onDoubleClick: { if let machine { machine.setLidOpen(!machine.isLidOpen) } },
+                    onRightClick: { withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { state.mode = .memory } }
+                )
+            )
             .frame(height: Self.modelHeight)
             HeatLegend()
             HStack(spacing: 0) {
@@ -100,5 +104,55 @@ private struct HeatLegend: View {
             Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)).frame(width: 120, height: 4)
             Text("\(Int(HeatRamp.hot))°").label()
         }
+    }
+}
+
+/// Handles left-click (flip), double-click (lid), and right-click (switch to Clipboard Memory) cleanly via AppKit.
+private struct MachineGestureOverlay: NSViewRepresentable {
+    let onLeftClick: () -> Void
+    let onDoubleClick: () -> Void
+    let onRightClick: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onLeftClick: onLeftClick, onDoubleClick: onDoubleClick, onRightClick: onRightClick)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let single = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingle))
+        single.buttonMask = 0x1
+        single.numberOfClicksRequired = 1
+        let double = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDouble))
+        double.buttonMask = 0x1
+        double.numberOfClicksRequired = 2
+        let right = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRight))
+        right.buttonMask = 0x2
+        right.numberOfClicksRequired = 1
+        view.addGestureRecognizer(single)
+        view.addGestureRecognizer(double)
+        view.addGestureRecognizer(right)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onLeftClick = onLeftClick
+        context.coordinator.onDoubleClick = onDoubleClick
+        context.coordinator.onRightClick = onRightClick
+    }
+
+    final class Coordinator: NSObject {
+        var onLeftClick: () -> Void
+        var onDoubleClick: () -> Void
+        var onRightClick: () -> Void
+
+        init(onLeftClick: @escaping () -> Void, onDoubleClick: @escaping () -> Void, onRightClick: @escaping () -> Void) {
+            self.onLeftClick = onLeftClick
+            self.onDoubleClick = onDoubleClick
+            self.onRightClick = onRightClick
+        }
+
+        @objc func handleSingle() { onLeftClick() }
+        @objc func handleDouble() { onDoubleClick() }
+        @objc func handleRight() { onRightClick() }
     }
 }

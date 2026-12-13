@@ -4,9 +4,10 @@ import IslandShared
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine = MetricsEngine()
+    private let memory = MemoryEngine()
     private var island: IslandController?
     private var statusItem: NSStatusItem?
-    private lazy var settings = SettingsWindowController(engine: engine)
+    private lazy var settings = SettingsWindowController(engine: engine, memory: memory)
     private var signalSources: [DispatchSourceSignal] = []
     private let airDrop = AirDropZone()
     /// An `AlertMonitor` on macOS 27.3 and later, where Live Activities exist.
@@ -25,9 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        let controller = IslandController(engine: engine)
+        let controller = IslandController(engine: engine, memory: memory)
         controller.install()
-        controller.state.showSettings = { [weak self] in self?.openSettings() }
+        controller.state.showSettingsTab = { [weak self] tab in self?.showSettings(tab: tab) }
         island = controller
         engine.startBackgroundTracking()
         installStatusItem()
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        memory.shutdown()
         engine.flush()
         LogoLight.shared.restore()
         KeepAwake.shared.stop()
@@ -60,6 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch url.host {
             case "flip", "lid": NotificationCenter.default.post(name: .machineCommand, object: url.host)
             case "top", "bottom": NotificationCenter.default.post(name: .scrollCommand, object: url.host)
+            case "memory":
+                island?.state.mode = .memory
+                island?.setOpen(true)
+            case "panel":
+                island?.state.mode = .monitor
+                island?.setOpen(true)
             default: island?.setOpen(true)
             }
         }
@@ -100,8 +108,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
+        showSettings(tab: nil)
+    }
+
+    private func showSettings(tab: String?) {
         island?.setOpen(false)
-        settings.show()
+        settings.show(tab: tab)
     }
 
     /// The Dynamic Island pill with a level meter cut into it, drawn as a template image so it

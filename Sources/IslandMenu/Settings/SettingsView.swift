@@ -3,19 +3,20 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
-    /// `--settings-tab machine` (general, machine, stickers, alerts, fan, battery) opens on that tab, for screenshots.
-    @State private var tab = CommandLine.arguments.firstIndex(of: "--settings-tab").flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil } ?? "general"
+    /// `--settings-tab machine` (general, machine, stickers, alerts, fan, battery, memory) opens on that tab.
+    @Binding var tab: String
 
     var body: some View {
         TabView(selection: $tab) {
             GeneralSettings().tabItem { Label("通用", systemImage: "gearshape") }.tag("general")
             MachineSettings().tabItem { Label("机模", systemImage: "laptopcomputer") }.tag("machine")
             StickerSettings().tabItem { Label("贴纸", systemImage: "face.smiling") }.tag("stickers")
+            MemorySettingsView().tabItem { Label("记忆", systemImage: "brain.head.profile") }.tag("memory")
             AlertSettings().tabItem { Label("提醒", systemImage: "bell.badge") }.tag("alerts")
             if Hardware.hasFans { FanSettings().tabItem { Label("风扇", systemImage: "fan") }.tag("fan") }
             BatterySettings().tabItem { Label("电池", systemImage: "battery.75percent") }.tag("battery")
         }
-        .frame(width: 520)
+        .frame(width: 540)
     }
 }
 
@@ -212,17 +213,35 @@ private struct GeneralSettings: View {
     }
 }
 
+@MainActor
+final class SettingsTabState: ObservableObject {
+    @Published var tab: String = CommandLine.arguments.firstIndex(of: "--settings-tab")
+        .flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil } ?? "general"
+}
+
+private struct SettingsContainerView: View {
+    @ObservedObject var tabState: SettingsTabState
+
+    var body: some View {
+        SettingsView(tab: $tabState.tab)
+    }
+}
+
 /// The settings window. An accessory app has no Settings scene, so the window is managed by hand.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let engine: MetricsEngine
+    private let memory: MemoryEngine
+    private let tabState = SettingsTabState()
 
-    init(engine: MetricsEngine) {
+    init(engine: MetricsEngine, memory: MemoryEngine) {
         self.engine = engine
+        self.memory = memory
     }
 
-    func show() {
+    func show(tab: String? = nil) {
+        if let tab { tabState.tab = tab }
         let window = self.window ?? makeWindow()
         // The curve editor shows live temperature, so sampling runs while the window is up.
         if !window.isVisible { engine.retainLive() }
@@ -231,7 +250,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let root = SettingsView().environmentObject(Preferences.shared).environmentObject(engine)
+        let root = SettingsContainerView(tabState: tabState)
+            .environmentObject(Preferences.shared)
+            .environmentObject(engine)
+            .environmentObject(memory)
         let host = NSHostingController(rootView: root)
         // The window follows the selected tab's height.
         host.sizingOptions = .preferredContentSize

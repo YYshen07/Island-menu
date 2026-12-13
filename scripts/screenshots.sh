@@ -13,7 +13,7 @@ window() {
 import CoreGraphics
 let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
 for w in list where (w["kCGWindowOwnerName"] as? String) == "Island Menu" {
-    if let b = w["kCGWindowBounds"] as? [String: Any], (b["Height"] as? Double ?? 0) > 300, (b["Width"] as? Double ?? 0) == 560, let id = w["kCGWindowNumber"] { print(id) }
+    if let b = w["kCGWindowBounds"] as? [String: Any], (b["Height"] as? Double ?? 0) > 300, (b["Width"] as? Double ?? 0) >= 560, let id = w["kCGWindowNumber"] { print(id) }
 }
 SWIFT
 }

@@ -6,6 +6,11 @@ final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+enum IslandMode: Equatable {
+    case monitor
+    case memory
+}
+
 /// Shared open/closed state plus the pill size the card morphs from.
 @MainActor
 final class IslandState: ObservableObject {
@@ -13,6 +18,7 @@ final class IslandState: ObservableObject {
     /// Whether the card's content exists. It is created just before the card opens and torn down
     /// once the closing animation has finished.
     @Published var isMounted = false
+    @Published var mode: IslandMode = .monitor
     @Published var islandSize = CGSize(width: 120, height: 32)
     /// How far the closed shape's centre is from the screen's; the system island grows unevenly.
     @Published var islandOffset: CGFloat = 0
@@ -22,10 +28,14 @@ final class IslandState: ObservableObject {
     var cardTopInset: CGFloat = 0
     /// The display has no notch of its own, so the closed shape is drawn too.
     var drawsNotch = false
-    /// Opens the settings window; set by the app delegate.
-    var showSettings: () -> Void = {}
+    /// Opens the settings window (optionally on a specific tab); set by the app delegate.
+    var showSettingsTab: (String?) -> Void = { _ in }
     /// Height of the open card, reported by the view so clicks can be hit-tested against it.
     var cardHeight: CGFloat = 0
+
+    var activeCardWidth: CGFloat {
+        mode == .memory ? IslandController.memoryCardWidth : IslandController.cardWidth
+    }
 }
 
 /// Owns the borderless panel that sits on the Dynamic Island. Closed, the panel hugs the pill and
@@ -33,6 +43,7 @@ final class IslandState: ObservableObject {
 @MainActor
 final class IslandController {
     static let cardWidth: CGFloat = 440
+    static let memoryCardWidth: CGFloat = 820
     private static let closeDuration: TimeInterval = 0.45
     /// Room on each side of the card for its drop shadow.
     private static let shadowMargin: CGFloat = 60
@@ -42,6 +53,7 @@ final class IslandController {
     private static let trimDelay: TimeInterval = 1.5
 
     private let engine: MetricsEngine
+    private let memory: MemoryEngine
     let state = IslandState()
     private var panel: IslandPanel?
     private var island: IslandGeometry?
@@ -50,9 +62,11 @@ final class IslandController {
     private lazy var clickTap = IslandClickTap { [weak self] in self?.toggle() }
     private var lastToggle = Date.distantPast
     private var styleObserver: AnyCancellable?
+    private var holdsLiveSampling = false
 
-    init(engine: MetricsEngine) {
+    init(engine: MetricsEngine, memory: MemoryEngine) {
         self.engine = engine
+        self.memory = memory
     }
 
     func install() {
@@ -67,7 +81,7 @@ final class IslandController {
         // Setting this explicitly stops AppKit from passing clicks through transparent pixels,
         // which is all the closed panel consists of.
         panel.ignoresMouseEvents = false
-        let root = IslandRootView().environmentObject(state).environmentObject(engine)
+        let root = IslandRootView().environmentObject(state).environmentObject(engine).environmentObject(memory)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
@@ -91,7 +105,10 @@ final class IslandController {
         pendingShrink?.cancel()
         pendingTrim?.cancel()
         if open {
-            engine.retainLive()
+            if !holdsLiveSampling {
+                engine.retainLive()
+                holdsLiveSampling = true
+            }
             if island?.style == .island { _ = interceptsIslandClicks }
             layout(open: true)
             // The content has to settle in the enlarged panel before the open state changes.
@@ -106,13 +123,18 @@ final class IslandController {
             measureIsland()
             state.isOpen = false
             let shrink = DispatchWorkItem { [weak self] in
-                self?.layout(open: false)
-                self?.engine.releaseLive()
-                self?.state.isMounted = false
+                guard let self else { return }
+                self.state.mode = .monitor
+                self.layout(open: false)
+                if self.holdsLiveSampling {
+                    self.engine.releaseLive()
+                    self.holdsLiveSampling = false
+                }
+                self.state.isMounted = false
                 // SceneKit and SwiftUI have just freed tens of megabytes in small blocks; without
                 // this the allocator keeps the emptied pages mapped and the footprint stays up.
                 let trim = DispatchWorkItem { malloc_zone_pressure_relief(nil, 0) }
-                self?.pendingTrim = trim
+                self.pendingTrim = trim
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.trimDelay, execute: trim)
             }
             pendingShrink = shrink
@@ -131,7 +153,7 @@ final class IslandController {
         state.style = island.style
         measureIsland()
         guard open ?? state.isOpen else { return panel.setFrame(island.closedFrame, display: true) }
-        let width = Self.cardWidth + Self.shadowMargin * 2
+        let width = Self.memoryCardWidth + Self.shadowMargin * 2
         let height = screen.frame.height - Self.bottomMargin
         panel.setFrame(NSRect(x: island.midX - width / 2, y: island.screenTop - height, width: width, height: height), display: true)
     }
@@ -158,6 +180,9 @@ final class IslandController {
         // A click can arrive through more than one path (event tap, monitors); count it once.
         guard Date().timeIntervalSince(lastToggle) > Self.toggleDebounce else { return }
         lastToggle = Date()
+        if !state.isOpen && memory.isLiveActivityShowing {
+            state.mode = .memory
+        }
         setOpen(!state.isOpen)
     }
 
@@ -205,7 +230,8 @@ final class IslandController {
         // `--pin` keeps the card open through outside clicks, for scripted screenshots.
         guard state.isOpen, !CommandLine.arguments.contains("--pin") else { return false }
         let top = island.screenTop - island.cardTopInset
-        let card = NSRect(x: island.midX - Self.cardWidth / 2, y: top - state.cardHeight, width: Self.cardWidth, height: state.cardHeight)
+        let width = state.activeCardWidth
+        let card = NSRect(x: island.midX - width / 2, y: top - state.cardHeight, width: width, height: state.cardHeight)
         guard !card.contains(point) else { return false }
         setOpen(false)
         return true

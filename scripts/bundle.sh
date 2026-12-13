@@ -30,7 +30,17 @@ IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n '
 mkdir -p "$APP/Contents/PlugIns"
 cp -R Widgets/build/Release/IslandMenuWidgets.appex "$APP/Contents/PlugIns/"
 WIDGETS="$APP/Contents/PlugIns/IslandMenuWidgets.appex"
+WIDGETS_BIN="$WIDGETS/Contents/MacOS/IslandMenuWidgets"
 HELPER="$APP/Contents/MacOS/IslandMenuHelper"
+MAIN_BIN="$APP/Contents/MacOS/IslandMenu"
+# Strip local build debug symbols so host paths never leak into distributed binaries.
+xcrun strip -S "$MAIN_BIN" "$HELPER" "$WIDGETS_BIN"
+for bin in "$MAIN_BIN" "$HELPER" "$WIDGETS_BIN"; do
+    if strings "$bin" | grep -E "/Users/|APP设计与开发" >/dev/null 2>&1; then
+        echo "ERROR: private build path found in $bin" >&2
+        exit 1
+    fi
+done
 # Nested code is signed first (the helper with its own identifier, the widget extension with its
 # sandbox entitlement); the app's signature then seals them.
 if [ -n "$IDENTITY" ]; then

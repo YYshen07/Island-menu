@@ -56,8 +56,35 @@ public struct MonitorActivityAttributes: ActivityAttributes {
     public init() {}
 }
 
+/// The Live Activity raised while Clipboard Memory is summarizing or has just produced new cards.
+@available(macOS 27.3, *)
+public struct MemoryActivityAttributes: ActivityAttributes {
+    public enum Phase: String, Codable, Hashable, Sendable {
+        case summarizing
+        case completed
+    }
+
+    public struct ContentState: Codable, Hashable, Sendable {
+        public var phase: Phase
+        public var itemCount: Int
+        public var cardCount: Int
+        public var headline: String
+
+        public init(phase: Phase, itemCount: Int, cardCount: Int, headline: String) {
+            self.phase = phase
+            self.itemCount = itemCount
+            self.cardCount = cardCount
+            self.headline = headline
+        }
+    }
+
+    public init() {}
+}
+
 public enum IslandLink {
     /// Opening this URL shows the full panel.
     public static let openPanel = URL(string: "islandmenu://panel")!
+    /// Opening this URL jumps straight to the Clipboard Memory dual-column view.
+    public static let openMemory = URL(string: "islandmenu://memory")!
     public static let scheme = "islandmenu"
 }

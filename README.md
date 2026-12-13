@@ -182,6 +182,9 @@ open "build/Island Menu.app"
 - 拖拽文件时会读取系统拖拽剪贴板中的文件路径以显示隔空投送投放区，只在你松手投放时交给系统隔空投送。
 - 公共 IP 默认不显示。在设置里打开后，通过 `api.ipify.org` 查询，只在面板展开时触发，最多每 10 分钟一次。
 - 活跃时长和储存用量历史保存在本机 `~/Library/Application Support/IslandMenu/history.json`，不上传。
+- 「剪贴板记忆」（右键点击 3D 机模进入）默认关闭采集，需你在面板或「设置 → 记忆」中主动开启；采集记录、OCR 文本与摘要保存在本机 `~/Library/Application Support/IslandMenu/memory/`（权限 `0700`/`0600`），支持写盘前确定性敏感脱敏与一键清空历史。
+- 剪贴板总结默认开启「仅限本机回环地址」（`127.0.0.1` / `localhost`）并拒绝 HTTP 重定向，兼容本机 Ollama、LM Studio、llama.cpp、vLLM、MLX-VLM 等 OpenAI 兼容服务；仅当你主动关闭回环限制并配置远程地址时才会请求外部端点。
+- 日历同步支持 `.ics` 确认（无需日历权限）与 EventKit 直写两种方式；仅在你主动授权后才会读取本机可写日历并将你选择或允许自动添加的日程写入指定日历。
 
 ## 目录
 

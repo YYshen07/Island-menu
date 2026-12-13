@@ -13,5 +13,6 @@ assets/reference/
 # Blender scratch files
 assets/model/.render-log
 *.blend1
+*.bundle
 Widgets/IslandMenuWidgets.xcodeproj/
 Widgets/build/

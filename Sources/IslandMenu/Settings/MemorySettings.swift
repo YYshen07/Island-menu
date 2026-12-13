@@ -59,6 +59,13 @@ struct MemorySettingsView: View {
             LabeledContent {
                 Toggle("", isOn: binding(\.onlySummarizeOnACPower)).labelsHidden()
             } label: { Label("仅在电源供电时自动总结", systemImage: "powerplug") }
+
+            LabeledContent {
+                Picker("", selection: binding(\.longClipStrategy)) {
+                    ForEach(LongClipStrategy.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+            } label: { Label("单条超上限处理", systemImage: "scissors") }
         }
     }
 

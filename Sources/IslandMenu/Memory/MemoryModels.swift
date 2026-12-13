@@ -66,6 +66,18 @@ enum AppleCalendarMode: String, Codable, CaseIterable {
     }
 }
 
+enum LongClipStrategy: String, Codable, CaseIterable {
+    case split
+    case skip
+
+    var title: String {
+        switch self {
+        case .split: "分段拆分总结"
+        case .skip: "超过上限不总结"
+        }
+    }
+}
+
 enum MemoryModelStatus: String, Equatable {
     case idle, starting, ready, inferring, external, error
 
@@ -302,6 +314,7 @@ struct MemorySettings: Codable, Equatable {
     var warmIdleMinutes: Int = 5
     var autoResume: Bool = true
     var onlySummarizeOnACPower: Bool = false
+    var longClipStrategy: LongClipStrategy = .split
     var strictLocalOnly: Bool = true
     var apiBaseURL: String = ""
     var apiPort: Int = 18764
@@ -332,6 +345,7 @@ struct MemorySettings: Codable, Equatable {
         warmIdleMinutes = Self.warmIdleOptions.contains(wi) ? wi : def.warmIdleMinutes
         autoResume = try c.decodeIfPresent(Bool.self, forKey: .autoResume) ?? def.autoResume
         onlySummarizeOnACPower = try c.decodeIfPresent(Bool.self, forKey: .onlySummarizeOnACPower) ?? def.onlySummarizeOnACPower
+        longClipStrategy = (try? c.decodeIfPresent(LongClipStrategy.self, forKey: .longClipStrategy)) ?? def.longClipStrategy
         strictLocalOnly = try c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly) ?? def.strictLocalOnly
         apiBaseURL = try c.decodeIfPresent(String.self, forKey: .apiBaseURL) ?? ""
         let port = try c.decodeIfPresent(Int.self, forKey: .apiPort) ?? def.apiPort

@@ -370,55 +370,45 @@ final class MemoryEngine: ObservableObject {
             var totalAffectedIds: [String] = []
             var totalProcessedClips = 0
 
-            // Drain all pending clips across batches respecting context budget (cap at 8 batches per run).
-            for _ in 0..<8 {
+            // Drain pending clips batch-by-batch (long/image clips run 1-by-1; oversized clips split or skip per setting).
+            var skippedClipIds: Set<String> = []
+            for _ in 0..<24 {
                 try Task.checkCancellation()
                 rollDayIfNeeded()
                 let runDateKey = todayKey
-                let pendingOrdered = Array(todayClips.filter { !$0.summarized }.reversed())
-                let batch = selectBatch(from: pendingOrdered, contextLength: cfg.contextLength)
+                let pendingOrdered = Array(todayClips.filter { !$0.summarized && !skippedClipIds.contains($0.id) }.reversed())
+                guard !pendingOrdered.isEmpty else { break }
+
+                let perItemLimit = singleClipCharLimit(contextLength: cfg.contextLength)
+                let first = pendingOrdered[0]
+                let firstLen = (first.text?.count ?? 0) + (first.ocrText?.count ?? 0)
+                if firstLen > perItemLimit {
+                    if cfg.longClipStrategy == .skip {
+                        skippedClipIds.insert(first.id)
+                        continue
+                    }
+                    // Split oversized single clip into context-safe segments and merge progressively.
+                    let affected = try await summarizeOversizedClip(first, dateKey: runDateKey, cfg: cfg, limit: perItemLimit)
+                    if affected.isEmpty { break }
+                    totalAffectedIds.append(contentsOf: affected)
+                    totalProcessedClips += 1
+                    await autoWriteSchedules(for: affected, initialCalendarId: cfg.appleCalendarId)
+                    continue
+                }
+
+                let batch = selectBatch(from: pendingOrdered, contextLength: cfg.contextLength, perItemLimit: perItemLimit)
                 guard !batch.isEmpty else { break }
                 let pendingBefore = pendingOrdered.count
-
-                let inputItems = batch.enumerated().map { offset, clip -> InferenceInputItem in
-                    let cats = cfg.sensitiveCategories
-                    let tags = cfg.customRuleTags
-                    let applyRedact = cfg.preCaptureRedaction && (!cats.isEmpty || !tags.isEmpty)
-                    let textRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.text ?? "", categories: cats, customTags: tags) : (clip.text ?? "", false)
-                    let ocrRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(clip.ocrText ?? "", categories: cats, customTags: tags) : (clip.ocrText ?? "", false)
-                    let b64 = ((clip.kind == .image || clip.kind == .pdf) && !ocrRes.hit) ? store.loadImageBase64(for: clip.id) : nil
-                    return InferenceInputItem(
-                        index: offset + 1, time: "\(clip.dateKey) \(clip.exactTime)",
-                        count: clip.count, kind: clip.kind, app: clip.app,
-                        text: textRes.text, ocr: ocrRes.text, imageBase64: b64
-                    )
-                }
-                let existingCtx = summaries.filter { $0.dateKey == runDateKey }.prefix(12)
-                    .map { ExistingMemoryContext(id: $0.id, title: $0.title, summary: $0.summary) }
-                let drafts = try await inference.summarize(items: inputItems, settings: cfg, existingMemories: existingCtx)
-                let previousSummaries = summaries
-                let previousClips = todayClips
-                let affectedIds = applyDrafts(drafts, batch: batch, dateKey: runDateKey, cfg: cfg)
+                let affectedIds = try await summarizeNormalBatch(batch, dateKey: runDateKey, cfg: cfg)
                 guard !affectedIds.isEmpty else { break }
-
-                guard store.saveSummaries(summaries) else {
-                    summaries = previousSummaries
-                    todayClips = previousClips
-                    lastError = "保存摘要失败，请检查磁盘空间或权限后重试"
-                    modelStatus = .error
-                    if #available(macOS 27.3, *) { (liveActivity as? MemoryLiveActivity)?.dismiss() }
-                    return
-                }
-                if runDateKey == todayKey, !store.saveDayClips(todayKey, todayClips) {
-                    lastError = "摘要已保存，但更新来源状态失败"
-                }
-                updateCalendarDay(runDateKey)
                 totalAffectedIds.append(contentsOf: affectedIds)
-                let pendingAfter = todayClips.filter { !$0.summarized }.count
+                let pendingAfter = todayClips.filter { !$0.summarized && !skippedClipIds.contains($0.id) }.count
                 totalProcessedClips += max(0, pendingBefore - pendingAfter)
                 await autoWriteSchedules(for: affectedIds, initialCalendarId: cfg.appleCalendarId)
-                // Stop if no progress was made to prevent infinite looping.
                 if pendingAfter >= pendingBefore || pendingAfter == 0 { break }
+            }
+            if !skippedClipIds.isEmpty && totalAffectedIds.isEmpty {
+                flashToast("已跳过 \(skippedClipIds.count) 条超长记录")
             }
 
             modelStatus = owned ? .ready : .external
@@ -605,21 +595,125 @@ final class MemoryEngine: ObservableObject {
         if !silent { flashToast("已连接 Apple 日历") }
     }
 
+    private func summarizeNormalBatch(_ batch: [ClipItem], dateKey: String, cfg: MemorySettings) async throws -> [String] {
+        let inputItems = batch.enumerated().map { offset, clip in
+            makeInferenceItem(clip, index: offset + 1, overrideText: nil, includeImage: true, cfg: cfg)
+        }
+        let existingCtx = summaries.filter { $0.dateKey == dateKey }.prefix(12)
+            .map { ExistingMemoryContext(id: $0.id, title: $0.title, summary: $0.summary) }
+        let drafts: [ParsedCardDraft]
+        do {
+            drafts = try await inference.summarize(items: inputItems, settings: cfg, existingMemories: existingCtx)
+        } catch LocalInferenceError.outputTruncated where batch.count > 1 {
+            // Auto-halve batch when multi-item output gets truncated.
+            let half = Array(batch.prefix(max(1, batch.count / 2)))
+            return try await summarizeNormalBatch(half, dateKey: dateKey, cfg: cfg)
+        }
+        return try commitDrafts(drafts, batch: batch, dateKey: dateKey, cfg: cfg)
+    }
+
+    private func summarizeOversizedClip(_ clip: ClipItem, dateKey: String, cfg: MemorySettings, limit: Int) async throws -> [String] {
+        let fullText = [clip.text ?? "", clip.ocrText ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        let chunks = Self.splitTextIntoChunks(fullText, maxChars: max(2000, limit - 400))
+        var targetEntryId: String?
+        for (i, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
+            let header = "[长内容分段 \(i + 1)/\(chunks.count)]\n\(chunk)"
+            let item = makeInferenceItem(clip, index: 1, overrideText: header, includeImage: i == 0, cfg: cfg)
+            let existingCtx = summaries.filter { $0.dateKey == dateKey }.prefix(12)
+                .map { ExistingMemoryContext(id: $0.id, title: $0.title, summary: $0.summary) }
+            var drafts = try await inference.summarize(items: [item], settings: cfg, existingMemories: existingCtx)
+            if let anchorId = targetEntryId {
+                drafts = drafts.map { d in
+                    ParsedCardDraft(
+                        mergeWithId: anchorId, sourceIndices: d.sourceIndices,
+                        title: d.title, summary: d.summary, schedules: d.schedules, hasSensitive: d.hasSensitive
+                    )
+                }
+            }
+            let affected = try commitDrafts(drafts, batch: [clip], dateKey: dateKey, cfg: cfg)
+            if targetEntryId == nil { targetEntryId = affected.first }
+        }
+        return targetEntryId.map { [$0] } ?? []
+    }
+
+    private func makeInferenceItem(_ clip: ClipItem, index: Int, overrideText: String?, includeImage: Bool, cfg: MemorySettings) -> InferenceInputItem {
+        let cats = cfg.sensitiveCategories
+        let tags = cfg.customRuleTags
+        let applyRedact = cfg.preCaptureRedaction && (!cats.isEmpty || !tags.isEmpty)
+        let rawText = overrideText ?? (clip.text ?? "")
+        let rawOcr = overrideText == nil ? (clip.ocrText ?? "") : ""
+        let textRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(rawText, categories: cats, customTags: tags) : (rawText, false)
+        let ocrRes: (text: String, hit: Bool) = applyRedact ? SensitiveRedactor.redact(rawOcr, categories: cats, customTags: tags) : (rawOcr, false)
+        let b64 = (includeImage && (clip.kind == .image || clip.kind == .pdf) && !ocrRes.hit) ? store.loadImageBase64(for: clip.id) : nil
+        return InferenceInputItem(
+            index: index, time: "\(clip.dateKey) \(clip.exactTime)",
+            count: clip.count, kind: clip.kind, app: clip.app,
+            text: textRes.text, ocr: ocrRes.text, imageBase64: b64
+        )
+    }
+
+    private func commitDrafts(_ drafts: [ParsedCardDraft], batch: [ClipItem], dateKey: String, cfg: MemorySettings) throws -> [String] {
+        let previousSummaries = summaries
+        let previousClips = todayClips
+        let affectedIds = applyDrafts(drafts, batch: batch, dateKey: dateKey, cfg: cfg)
+        guard !affectedIds.isEmpty else { return [] }
+        guard store.saveSummaries(summaries) else {
+            summaries = previousSummaries
+            todayClips = previousClips
+            throw NSError(domain: "IslandMenu.Memory", code: 1, userInfo: [NSLocalizedDescriptionKey: "保存摘要失败，请检查磁盘空间或权限后重试"])
+        }
+        if dateKey == todayKey, !store.saveDayClips(todayKey, todayClips) {
+            lastError = "摘要已保存，但更新来源状态失败"
+        }
+        updateCalendarDay(dateKey)
+        return affectedIds
+    }
+
+    private func singleClipCharLimit(contextLength: Int) -> Int {
+        min(max(2800, Int(Double(contextLength) * 0.75)), 18000)
+    }
+
+    private static func splitTextIntoChunks(_ text: String, maxChars: Int) -> [String] {
+        guard text.count > maxChars else { return [text] }
+        var chunks: [String] = []
+        var current = ""
+        for para in text.components(separatedBy: "\n") {
+            if para.count > maxChars {
+                if !current.isEmpty { chunks.append(current); current = "" }
+                var start = para.startIndex
+                while start < para.endIndex {
+                    let end = para.index(start, offsetBy: maxChars, limitedBy: para.endIndex) ?? para.endIndex
+                    chunks.append(String(para[start..<end]))
+                    start = end
+                }
+            } else if !current.isEmpty && current.count + para.count + 1 > maxChars {
+                chunks.append(current)
+                current = para
+            } else {
+                current = current.isEmpty ? para : "\(current)\n\(para)"
+            }
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks
+    }
+
     // MARK: - Scheduling, Power & Sleep
 
-    private func selectBatch(from clips: [ClipItem], contextLength: Int) -> [ClipItem] {
-        let budget = min(max(3200, Int(Double(contextLength) * 1.1)), 28000)
-        var size = 0, images = 0
+    /// Long clips (>1500 chars) and image/PDF clips run 1-by-1; only short snippets batch together (max 5 items / 3500 chars).
+    private func selectBatch(from clips: [ClipItem], contextLength: Int, perItemLimit: Int) -> [ClipItem] {
+        let shortBatchBudget = min(perItemLimit, 3500)
+        var size = 0
         var out: [ClipItem] = []
         for clip in clips where !clip.summarized {
-            let len = (clip.text?.count ?? 0) + (clip.ocrText?.count ?? 0) + ((clip.kind == .image || clip.kind == .pdf) ? 1200 : 0)
-            if out.count >= 16 || (!out.isEmpty && size + len > budget) { break }
+            let len = (clip.text?.count ?? 0) + (clip.ocrText?.count ?? 0)
+            let isHeavy = len > 1500 || clip.kind == .image || clip.kind == .pdf
+            if isHeavy {
+                return out.isEmpty ? [clip] : out
+            }
+            if out.count >= 5 || (!out.isEmpty && size + len > shortBatchBudget) { break }
             out.append(clip)
             size += len
-            if clip.kind == .image || clip.kind == .pdf {
-                images += 1
-                if images >= 4 { break }
-            }
         }
         return out
     }

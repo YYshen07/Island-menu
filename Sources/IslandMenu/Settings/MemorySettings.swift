@@ -61,6 +61,13 @@ struct MemorySettingsView: View {
             } label: { Label("仅在电源供电时自动总结", systemImage: "powerplug") }
 
             LabeledContent {
+                Picker("", selection: binding(\.summaryStyle)) {
+                    ForEach(SummaryStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+            } label: { Label("总结风格", systemImage: "text.justify.left") }
+
+            LabeledContent {
                 Picker("", selection: binding(\.longClipStrategy)) {
                     ForEach(LongClipStrategy.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

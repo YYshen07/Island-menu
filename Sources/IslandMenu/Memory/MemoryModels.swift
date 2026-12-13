@@ -78,6 +78,31 @@ enum LongClipStrategy: String, Codable, CaseIterable {
     }
 }
 
+enum SummaryStyle: String, Codable, CaseIterable {
+    case concise
+    case balanced
+    case detailed
+
+    var title: String {
+        switch self {
+        case .concise: "极简"
+        case .balanced: "均衡"
+        case .detailed: "详尽"
+        }
+    }
+
+    var promptRule: String {
+        switch self {
+        case .concise:
+            "每张卡片输出 2~4 条极简要点，每条一句话抓核心结论与待办，省略次要背景。"
+        case .balanced:
+            "每张卡片输出 3~6 条简明要点，语言精炼、保留关键结论、重要数据与行动项，不照抄大段原文。"
+        case .detailed:
+            "每张卡片输出结构化要点，完整保留关键上下文、技术细节、数据指标、决策依据与待办事项。"
+        }
+    }
+}
+
 enum MemoryModelStatus: String, Equatable {
     case idle, starting, ready, inferring, external, error
 
@@ -315,6 +340,7 @@ struct MemorySettings: Codable, Equatable {
     var autoResume: Bool = true
     var onlySummarizeOnACPower: Bool = false
     var longClipStrategy: LongClipStrategy = .split
+    var summaryStyle: SummaryStyle = .balanced
     var strictLocalOnly: Bool = true
     var apiBaseURL: String = ""
     var apiPort: Int = 18764
@@ -346,6 +372,7 @@ struct MemorySettings: Codable, Equatable {
         autoResume = try c.decodeIfPresent(Bool.self, forKey: .autoResume) ?? def.autoResume
         onlySummarizeOnACPower = try c.decodeIfPresent(Bool.self, forKey: .onlySummarizeOnACPower) ?? def.onlySummarizeOnACPower
         longClipStrategy = (try? c.decodeIfPresent(LongClipStrategy.self, forKey: .longClipStrategy)) ?? def.longClipStrategy
+        summaryStyle = (try? c.decodeIfPresent(SummaryStyle.self, forKey: .summaryStyle)) ?? def.summaryStyle
         strictLocalOnly = try c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly) ?? def.strictLocalOnly
         apiBaseURL = try c.decodeIfPresent(String.self, forKey: .apiBaseURL) ?? ""
         let port = try c.decodeIfPresent(Int.self, forKey: .apiPort) ?? def.apiPort

@@ -19,6 +19,7 @@ final class MemoryEngine: ObservableObject {
     @Published var calendarIndex: [CalendarDaySummary] = []
     @Published var appleCalendars: [AppleCalendarOption] = []
     @Published var writingScheduleIDs: Set<String> = []
+    @Published var failedClipErrors: [String: String] = [:]
 
     let store: MemoryStore
     private let inference = LocalInferenceClient()
@@ -148,6 +149,7 @@ final class MemoryEngine: ObservableObject {
         }
         if summaryChanged { store.saveSummaries(summaries) }
         store.deleteImage(for: clip.id)
+        failedClipErrors.removeValue(forKey: clip.id)
         rebuildHashIndex()
         updateCalendarDay(clip.dateKey)
     }
@@ -180,6 +182,7 @@ final class MemoryEngine: ObservableObject {
         summaries = []
         calendarIndex = []
         clipHashIndex.removeAll()
+        failedClipErrors.removeAll()
         if wasRunning { _ = capture?.start() }
         flashToast("已清空全部历史记录")
     }
@@ -370,8 +373,9 @@ final class MemoryEngine: ObservableObject {
             var totalAffectedIds: [String] = []
             var totalProcessedClips = 0
 
-            // Drain pending clips batch-by-batch (long/image clips run 1-by-1; oversized clips split or skip per setting).
+            // Drain pending clips batch-by-batch; a failed clip gets marked with a red error badge without blocking the rest.
             var skippedClipIds: Set<String> = []
+            var failedThisRun = 0
             for _ in 0..<24 {
                 try Task.checkCancellation()
                 rollDayIfNeeded()
@@ -385,29 +389,69 @@ final class MemoryEngine: ObservableObject {
                 if firstLen > perItemLimit {
                     if cfg.longClipStrategy == .skip {
                         skippedClipIds.insert(first.id)
+                        failedClipErrors[first.id] = "超过上下文上限（\(firstLen) 字），已按设置跳过"
                         continue
                     }
-                    // Split oversized single clip into context-safe segments and merge progressively.
-                    let affected = try await summarizeOversizedClip(first, dateKey: runDateKey, cfg: cfg, limit: perItemLimit)
-                    if affected.isEmpty { break }
-                    totalAffectedIds.append(contentsOf: affected)
-                    totalProcessedClips += 1
-                    await autoWriteSchedules(for: affected, initialCalendarId: cfg.appleCalendarId)
+                    do {
+                        let affected = try await summarizeOversizedClip(first, dateKey: runDateKey, cfg: cfg, limit: perItemLimit)
+                        if affected.isEmpty {
+                            skippedClipIds.insert(first.id)
+                            failedClipErrors[first.id] = "未生成有效摘要"
+                            failedThisRun += 1
+                            continue
+                        }
+                        failedClipErrors.removeValue(forKey: first.id)
+                        totalAffectedIds.append(contentsOf: affected)
+                        totalProcessedClips += 1
+                        await autoWriteSchedules(for: affected, initialCalendarId: cfg.appleCalendarId)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        skippedClipIds.insert(first.id)
+                        failedClipErrors[first.id] = error.localizedDescription
+                        failedThisRun += 1
+                    }
                     continue
                 }
 
                 let batch = selectBatch(from: pendingOrdered, contextLength: cfg.contextLength, perItemLimit: perItemLimit)
                 guard !batch.isEmpty else { break }
                 let pendingBefore = pendingOrdered.count
-                let affectedIds = try await summarizeNormalBatch(batch, dateKey: runDateKey, cfg: cfg)
-                guard !affectedIds.isEmpty else { break }
-                totalAffectedIds.append(contentsOf: affectedIds)
-                let pendingAfter = todayClips.filter { !$0.summarized && !skippedClipIds.contains($0.id) }.count
-                totalProcessedClips += max(0, pendingBefore - pendingAfter)
-                await autoWriteSchedules(for: affectedIds, initialCalendarId: cfg.appleCalendarId)
-                if pendingAfter >= pendingBefore || pendingAfter == 0 { break }
+                do {
+                    let affectedIds = try await summarizeNormalBatch(batch, dateKey: runDateKey, cfg: cfg)
+                    guard !affectedIds.isEmpty else {
+                        for c in batch {
+                            skippedClipIds.insert(c.id)
+                            failedClipErrors[c.id] = "未生成有效摘要"
+                        }
+                        failedThisRun += batch.count
+                        continue
+                    }
+                    for c in batch { failedClipErrors.removeValue(forKey: c.id) }
+                    totalAffectedIds.append(contentsOf: affectedIds)
+                    let pendingAfter = todayClips.filter { !$0.summarized && !skippedClipIds.contains($0.id) }.count
+                    totalProcessedClips += max(0, pendingBefore - pendingAfter)
+                    await autoWriteSchedules(for: affectedIds, initialCalendarId: cfg.appleCalendarId)
+                    if pendingAfter >= pendingBefore {
+                        // Mark uncovered clips in this batch so we don't spin infinitely.
+                        for c in batch where !todayClips.contains(where: { $0.id == c.id && $0.summarized }) {
+                            skippedClipIds.insert(c.id)
+                            failedClipErrors[c.id] = "模型未归属该条记录，请重试"
+                        }
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    for c in batch {
+                        skippedClipIds.insert(c.id)
+                        failedClipErrors[c.id] = error.localizedDescription
+                    }
+                    failedThisRun += batch.count
+                }
             }
-            if !skippedClipIds.isEmpty && totalAffectedIds.isEmpty {
+            if failedThisRun > 0 && totalAffectedIds.isEmpty {
+                lastError = "\(failedThisRun) 条总结失败，已在左侧标红"
+            } else if !skippedClipIds.isEmpty && totalAffectedIds.isEmpty {
                 flashToast("已跳过 \(skippedClipIds.count) 条超长记录")
             }
 
@@ -671,7 +715,7 @@ final class MemoryEngine: ObservableObject {
     }
 
     private func singleClipCharLimit(contextLength: Int) -> Int {
-        min(max(2800, Int(Double(contextLength) * 0.75)), 18000)
+        min(max(2800, Int(Double(contextLength) * 0.5)), 8000)
     }
 
     private static func splitTextIntoChunks(_ text: String, maxChars: Int) -> [String] {

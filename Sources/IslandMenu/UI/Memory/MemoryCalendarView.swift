@@ -137,6 +137,7 @@ struct MemoryCalendarView: View {
                         ClipNotificationCard(
                             clip: clip, totalCount: min(dayClips.count, 5),
                             accentColor: clip.summaryId.map(MemoryPalette.neon(for:)),
+                            errorMessage: memory.failedClipErrors[clip.id],
                             isHighlighted: false, isDimmedBySelection: false,
                             onCopy: { memory.copyText($0) },
                             onDelete: { memory.deleteClip(clip) },

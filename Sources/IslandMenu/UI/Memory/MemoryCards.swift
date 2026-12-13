@@ -50,6 +50,7 @@ struct ClipNotificationCard: View {
     let clip: ClipItem
     let totalCount: Int
     let accentColor: Color?
+    let errorMessage: String?
     let isHighlighted: Bool
     let isDimmedBySelection: Bool
     let onCopy: (String) -> Void
@@ -102,6 +103,23 @@ struct ClipNotificationCard: View {
             if !displayBody.isEmpty {
                 bodySection
             }
+            if let errorMessage, !errorMessage.isEmpty {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color(red: 0.85, green: 0.16, blue: 0.18))
+                        .padding(.top, 1.5)
+                    Text(errorMessage)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color(red: 0.78, green: 0.12, blue: 0.15))
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -113,11 +131,19 @@ struct ClipNotificationCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
-                    isHighlighted ? (accentColor ?? .cyan) : Color.black.opacity(0.08),
-                    lineWidth: isHighlighted ? 1.5 : 0.7
+                    errorMessage != nil
+                        ? Color(red: 0.92, green: 0.22, blue: 0.24)
+                        : (isHighlighted ? (accentColor ?? .cyan) : Color.black.opacity(0.08)),
+                    lineWidth: (errorMessage != nil || isHighlighted) ? 1.6 : 0.7
                 )
         )
-        .shadow(color: isHighlighted ? (accentColor ?? .cyan).opacity(0.32) : .black.opacity(0.14), radius: isHighlighted ? 8 : 3, y: 2)
+        .shadow(
+            color: errorMessage != nil
+                ? Color.red.opacity(0.28)
+                : (isHighlighted ? (accentColor ?? .cyan).opacity(0.32) : .black.opacity(0.14)),
+            radius: (errorMessage != nil || isHighlighted) ? 8 : 3,
+            y: 2
+        )
         .opacity(cardOpacity)
         .animation(.easeOut(duration: 0.16), value: cardOpacity)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

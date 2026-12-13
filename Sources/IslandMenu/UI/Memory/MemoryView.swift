@@ -183,6 +183,7 @@ struct MemoryView: View {
                             clip: clip,
                             totalCount: memory.todayClips.count,
                             accentColor: accent,
+                            errorMessage: memory.failedClipErrors[clip.id],
                             isHighlighted: isLinked,
                             isDimmedBySelection: activeSummaryId != nil && !isLinked,
                             onCopy: { memory.copyText($0) },

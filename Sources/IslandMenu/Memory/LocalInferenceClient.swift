@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+private let inferenceLog = Logger(subsystem: "dev.yan.islandmenu", category: "memory-inference")
 
 struct InferenceInputItem: Sendable {
     let index: Int
@@ -258,18 +261,65 @@ final class LocalInferenceClient {
         let allowedMergeIds = Set(existingMemories.map(\.id))
         for group in groups {
             try Task.checkCancellation()
-            let body = buildRequestBody(items: group, settings: settings, existingMemories: existingMemories, probe: false)
-            let result = try await postCompletion(baseURL: settings.resolvedBaseURL, body: body)
-            let groupSet = Set(group.map(\.index))
-            let parsed = try Self.parseCardsStrict(
-                rawText: result.content,
-                finishReason: result.finishReason,
-                validIndices: groupSet,
+            let parsed = try await summarizeGroupWithRetry(
+                group: group,
+                settings: settings,
+                existingMemories: existingMemories,
                 allowedMergeIds: allowedMergeIds
             )
             allCards.append(contentsOf: parsed)
         }
-        return Self.coalesceMergedDrafts(allCards)
+        return InferenceOutputParser.coalesceMergedDrafts(allCards)
+    }
+
+    private func summarizeGroupWithRetry(
+        group: [InferenceInputItem],
+        settings: MemorySettings,
+        existingMemories: [ExistingMemoryContext],
+        allowedMergeIds: Set<String>
+    ) async throws -> [ParsedCardDraft] {
+        let groupSet = Set(group.map(\.index))
+        var body = buildRequestBody(items: group, settings: settings, existingMemories: existingMemories, probe: false)
+        let first = try await postCompletion(baseURL: settings.resolvedBaseURL, body: body)
+        do {
+            return try InferenceOutputParser.parseCards(
+                rawText: first.content,
+                finishReason: first.finishReason,
+                validIndices: groupSet,
+                allowedMergeIds: allowedMergeIds
+            )
+        } catch LocalInferenceError.invalidOutput {
+            logInvalidOutput(first.content, attempt: 1, settings: settings)
+            // Retry once with an explicit format correction nudge.
+            var messages = (body["messages"] as? [[String: Any]]) ?? []
+            messages.append(["role": "assistant", "content": String(first.content.prefix(1200))])
+            messages.append([
+                "role": "user",
+                "content": "上一次输出不是合法的 JSON 卡片结构。请严格只输出一个合法 JSON 对象，形如 {\"cards\":[{\"merge_with_id\":null,\"source_indices\":\(groupSet.sorted()),\"title\":\"...\",\"summary\":\"- ...\",\"schedules\":[],\"has_sensitive\":false}]}，不要包含 Markdown 代码块或任何解释。",
+            ])
+            body["messages"] = messages
+            let retry = try await postCompletion(baseURL: settings.resolvedBaseURL, body: body)
+            do {
+                return try InferenceOutputParser.parseCards(
+                    rawText: retry.content,
+                    finishReason: retry.finishReason,
+                    validIndices: groupSet,
+                    allowedMergeIds: allowedMergeIds
+                )
+            } catch LocalInferenceError.invalidOutput {
+                logInvalidOutput(retry.content, attempt: 2, settings: settings)
+                throw LocalInferenceError.invalidOutput
+            }
+        }
+    }
+
+    private func logInvalidOutput(_ raw: String, attempt: Int, settings: MemorySettings) {
+        let redacted = SensitiveRedactor.redact(
+            String(raw.prefix(400)),
+            categories: settings.sensitiveCategories,
+            customTags: settings.customRuleTags
+        ).text
+        inferenceLog.warning("Invalid JSON card output (attempt \(attempt), len=\(raw.count)): \(redacted, privacy: .private)")
     }
 
     func probe(ocrText: String, imageBase64: String, settings: MemorySettings) async throws -> String {
@@ -279,7 +329,7 @@ final class LocalInferenceClient {
         )
         let body = buildRequestBody(items: [item], settings: settings, existingMemories: [], probe: true)
         let res = try await postCompletion(baseURL: settings.resolvedBaseURL, body: body)
-        let clean = Self.stripThinking(res.content)
+        let clean = InferenceOutputParser.stripThinking(res.content)
         guard !clean.isEmpty else { throw LocalInferenceError.emptyResponse }
         return clean
     }
@@ -439,132 +489,5 @@ final class LocalInferenceClient {
         if let b = raw as? Bool { return b }
         if let s = raw as? String { return !s.isEmpty }
         return true
-    }
-
-    static func stripThinking(_ text: String) -> String {
-        text.replacingOccurrences(of: #"(?is)<think>[\s\S]*?</think>"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Only parses the outermost balanced JSON object starting at the first `{`; never falls back to inner fragments.
-    static func extractFirstJSONObject(_ rawText: String) -> [String: Any]? {
-        var cleaned = stripThinking(rawText)
-        cleaned = cleaned.replacingOccurrences(of: #"(?i)```(?:json)?\s*"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: "```", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let chars = Array(cleaned.unicodeScalars)
-        guard let firstBrace = chars.firstIndex(of: "{"),
-              let end = findBalancedObjectEnd(chars, from: firstBrace) else {
-            return nil
-        }
-        let slice = String(String.UnicodeScalarView(chars[firstBrace...end]))
-        guard let data = slice.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        return obj
-    }
-
-    private static func findBalancedObjectEnd(_ chars: [UnicodeScalar], from start: Int) -> Int? {
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for idx in start..<chars.count {
-            let ch = chars[idx]
-            if inString {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inString = false }
-            } else {
-                if ch == "\"" { inString = true }
-                else if ch == "{" { depth += 1 }
-                else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 { return idx }
-                }
-            }
-        }
-        return nil
-    }
-
-    static func parseCardsStrict(
-        rawText: String,
-        finishReason: String?,
-        validIndices: Set<Int>,
-        allowedMergeIds: Set<String>
-    ) throws -> [ParsedCardDraft] {
-        if finishReason == "length" {
-            throw LocalInferenceError.outputTruncated
-        }
-        guard let obj = extractFirstJSONObject(rawText) else {
-            throw LocalInferenceError.invalidOutput
-        }
-        if let list = obj["cards"] as? [[String: Any]] {
-            let parsed = list.compactMap { parseSingleCard($0, validIndices: validIndices, allowedMergeIds: allowedMergeIds) }
-            guard !parsed.isEmpty else { throw LocalInferenceError.invalidOutput }
-            return parsed
-        }
-        if let single = parseSingleCard(obj, validIndices: validIndices, allowedMergeIds: allowedMergeIds) {
-            return [single]
-        }
-        throw LocalInferenceError.invalidOutput
-    }
-
-    /// Merges multiple drafts from different image chunks that target the same `merge_with_id`.
-    static func coalesceMergedDrafts(_ drafts: [ParsedCardDraft]) -> [ParsedCardDraft] {
-        var result: [ParsedCardDraft] = []
-        var mergeIndexById: [String: Int] = [:]
-        for draft in drafts {
-            if let mid = draft.mergeWithId, let existingIdx = mergeIndexById[mid] {
-                let prev = result[existingIdx]
-                let combinedIndices = Array(NSOrderedSet(array: prev.sourceIndices + draft.sourceIndices)) as? [Int] ?? (prev.sourceIndices + draft.sourceIndices)
-                let combinedSummary = prev.summary == draft.summary ? prev.summary : "\(prev.summary)\n\(draft.summary)"
-                result[existingIdx] = ParsedCardDraft(
-                    mergeWithId: mid,
-                    sourceIndices: combinedIndices,
-                    title: draft.title.isEmpty ? prev.title : draft.title,
-                    summary: combinedSummary,
-                    schedules: prev.schedules + draft.schedules,
-                    hasSensitive: prev.hasSensitive || draft.hasSensitive
-                )
-            } else {
-                if let mid = draft.mergeWithId { mergeIndexById[mid] = result.count }
-                result.append(draft)
-            }
-        }
-        return result
-    }
-
-    private static func parseSingleCard(
-        _ dict: [String: Any],
-        validIndices: Set<Int>,
-        allowedMergeIds: Set<String>
-    ) -> ParsedCardDraft? {
-        let summary = (dict["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !summary.isEmpty else { return nil }
-        let rawMerge = (dict["merge_with_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validMerge = rawMerge.flatMap { allowedMergeIds.contains($0) ? $0 : nil }
-        let rawIdx = (dict["source_indices"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
-        let filteredIdx = rawIdx.filter { validIndices.contains($0) }
-        guard !filteredIdx.isEmpty else { return nil }
-        let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let rawSchedules = (dict["schedules"] as? [[String: Any]]) ?? []
-        let schedules = rawSchedules.map { sc in
-            ParsedScheduleDraft(
-                title: sc["title"] as? String,
-                timeText: sc["timeText"] as? String,
-                startIso: sc["startIso"] as? String,
-                endIso: sc["endIso"] as? String,
-                allDay: sc["allDay"] as? Bool,
-                location: sc["location"] as? String,
-                notes: sc["notes"] as? String
-            )
-        }
-        let sensitive = (dict["has_sensitive"] as? Bool) ?? false
-        return ParsedCardDraft(
-            mergeWithId: validMerge,
-            sourceIndices: filteredIdx,
-            title: title, summary: summary, schedules: schedules, hasSensitive: sensitive
-        )
     }
 }

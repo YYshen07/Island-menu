@@ -1,7 +1,83 @@
 import Foundation
 
+struct InferenceInputItem: Sendable {
+    let index: Int
+    let time: String
+    let count: Int
+    let kind: ClipKind
+    let app: String?
+    let text: String
+    let ocr: String
+    let imageBase64: String?
+}
+
+struct ExistingMemoryContext: Sendable {
+    let id: String
+    let title: String
+    let summary: String
+}
+
+struct ParsedScheduleDraft: Sendable {
+    let title: String?
+    let timeText: String?
+    let startIso: String?
+    let endIso: String?
+    let allDay: Bool?
+    let location: String?
+    let notes: String?
+}
+
+struct ParsedCardDraft: Sendable {
+    let mergeWithId: String?
+    let sourceIndices: [Int]
+    let title: String
+    let summary: String
+    let schedules: [ParsedScheduleDraft]
+    let hasSensitive: Bool
+}
+
 /// Resilient parser for local LLM JSON card outputs, tolerating common quantized-model formatting quirks.
 enum InferenceOutputParser {
+    static let cardResponseSchema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "cards": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "merge_with_id": ["type": ["string", "null"]],
+                        "source_indices": ["type": "array", "items": ["type": "integer"]],
+                        "title": ["type": "string"],
+                        "summary": ["type": "string"],
+                        "schedules": [
+                            "type": "array",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "title": ["type": "string"],
+                                    "timeText": ["type": "string"],
+                                    "startIso": ["type": "string"],
+                                    "endIso": ["type": "string"],
+                                    "allDay": ["type": "boolean"],
+                                    "location": ["type": "string"],
+                                    "notes": ["type": "string"],
+                                ],
+                                "required": ["title", "timeText", "startIso", "endIso", "allDay", "location", "notes"],
+                                "additionalProperties": false,
+                            ],
+                        ],
+                        "has_sensitive": ["type": "boolean"],
+                    ],
+                    "required": ["merge_with_id", "source_indices", "title", "summary", "schedules", "has_sensitive"],
+                    "additionalProperties": false,
+                ],
+            ],
+        ],
+        "required": ["cards"],
+        "additionalProperties": false,
+    ]
+
     static func stripThinking(_ text: String) -> String {
         var out = text.replacingOccurrences(
             of: #"(?is)<think>[\s\S]*?</think>"#,
@@ -96,7 +172,29 @@ enum InferenceOutputParser {
         for slice in scanBalancedContainers(unfenced) {
             appendUnique(slice)
         }
+        // 3. Fallback outer `{...}` / `[...]` slices when unescaped inner quotes break balanced scanning.
+        for slice in fallbackOuterSlices(unfenced) {
+            appendUnique(slice)
+        }
         return candidates
+    }
+
+    private static func fallbackOuterSlices(_ text: String) -> [String] {
+        var slices: [String] = []
+        if let lastBrace = text.lastIndex(of: "}") {
+            var searchStart = text.startIndex
+            while let open = text[searchStart..<lastBrace].firstIndex(of: "{") {
+                slices.append(String(text[open...lastBrace]))
+                searchStart = text.index(after: open)
+                if slices.count >= 4 { break }
+            }
+        }
+        if let firstBracket = text.firstIndex(of: "["),
+           let lastBracket = text.lastIndex(of: "]"),
+           firstBracket < lastBracket {
+            slices.append(String(text[firstBracket...lastBracket]))
+        }
+        return slices
     }
 
     private static func scanBalancedContainers(_ text: String) -> [String] {
@@ -145,21 +243,21 @@ enum InferenceOutputParser {
     }
 
     private static func parseJSONValue(_ raw: String) -> Any? {
-        if let data = raw.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            return obj
-        }
-        let repaired = repairCommonJSONIssues(raw)
-        if repaired != raw,
-           let data = repaired.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            return obj
-        }
+        if let obj = decodeJSON(raw) { return obj }
+        let repaired = repairCommonJSONIssues(raw, escapeInnerQuotes: false)
+        if repaired != raw, let obj = decodeJSON(repaired) { return obj }
+        let quoteRepaired = repairCommonJSONIssues(raw, escapeInnerQuotes: true)
+        if quoteRepaired != repaired, let obj = decodeJSON(quoteRepaired) { return obj }
         return nil
     }
 
-    /// Escapes raw newlines/tabs inside JSON strings and strips trailing commas before `}` or `]`.
-    private static func repairCommonJSONIssues(_ raw: String) -> String {
+    private static func decodeJSON(_ text: String) -> Any? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    /// Repairs control chars, invalid backslashes, trailing commas, and optionally unescaped inner quotes.
+    private static func repairCommonJSONIssues(_ raw: String, escapeInnerQuotes: Bool) -> String {
         let chars = Array(raw.unicodeScalars)
         var out: [UnicodeScalar] = []
         out.reserveCapacity(chars.count + 16)
@@ -172,15 +270,25 @@ enum InferenceOutputParser {
                 if escaped {
                     out.append(ch); escaped = false
                 } else if ch == "\\" {
-                    out.append(ch); escaped = true
+                    if isValidJSONEscape(chars, at: i) {
+                        out.append(ch); escaped = true
+                    } else {
+                        out.append("\\"); out.append("\\")
+                    }
                 } else if ch == "\"" {
-                    out.append(ch); inString = false
+                    if escapeInnerQuotes && !looksLikeClosingQuote(chars, at: i) {
+                        out.append("\\"); out.append("\"")
+                    } else {
+                        out.append(ch); inString = false
+                    }
                 } else if ch == "\n" {
                     out.append("\\"); out.append("n")
                 } else if ch == "\r" {
                     out.append("\\"); out.append("r")
                 } else if ch == "\t" {
                     out.append("\\"); out.append("t")
+                } else if ch.value < 0x20 {
+                    out.append(contentsOf: String(format: "\\u%04x", ch.value).unicodeScalars)
                 } else {
                     out.append(ch)
                 }
@@ -196,6 +304,37 @@ enum InferenceOutputParser {
             i += 1
         }
         return String(String.UnicodeScalarView(out))
+    }
+
+    private static func isValidJSONEscape(_ chars: [UnicodeScalar], at slashIndex: Int) -> Bool {
+        let nextIdx = slashIndex + 1
+        guard nextIdx < chars.count else { return false }
+        let next = chars[nextIdx]
+        switch next {
+        case "\"", "\\", "/", "b", "f", "n", "r", "t":
+            return true
+        case "u":
+            guard nextIdx + 4 < chars.count else { return false }
+            return (1...4).allSatisfy { offset in
+                let v = chars[nextIdx + offset].value
+                return (0x30...0x39).contains(v) || (0x41...0x46).contains(v) || (0x61...0x66).contains(v)
+            }
+        default:
+            return false
+        }
+    }
+
+    private static func looksLikeClosingQuote(_ chars: [UnicodeScalar], at quoteIndex: Int) -> Bool {
+        var j = quoteIndex + 1
+        while j < chars.count {
+            let c = chars[j]
+            if c == " " || c == "\t" || c == "\n" || c == "\r" {
+                j += 1
+                continue
+            }
+            return c == ":" || c == "," || c == "}" || c == "]"
+        }
+        return true
     }
 
     private static func isTrailingComma(_ chars: [UnicodeScalar], after commaIndex: Int) -> Bool {
@@ -219,14 +358,17 @@ enum InferenceOutputParser {
         allowedMergeIds: Set<String>
     ) -> [ParsedCardDraft] {
         if let dict = jsonValue as? [String: Any] {
-            if let list = dict["cards"] as? [[String: Any]] {
-                return list.compactMap {
-                    parseSingleCard($0, validIndices: validIndices, allowedMergeIds: allowedMergeIds, isSingleCard: list.count == 1)
+            for key in ["cards", "items", "memories"] {
+                if let list = dict[key] as? [[String: Any]] {
+                    let parsed = list.compactMap {
+                        parseSingleCard($0, validIndices: validIndices, allowedMergeIds: allowedMergeIds, isSingleCard: list.count == 1)
+                    }
+                    if !parsed.isEmpty { return parsed }
                 }
-            }
-            if let singleCard = dict["cards"] as? [String: Any],
-               let parsed = parseSingleCard(singleCard, validIndices: validIndices, allowedMergeIds: allowedMergeIds, isSingleCard: true) {
-                return [parsed]
+                if let singleCard = dict[key] as? [String: Any],
+                   let parsed = parseSingleCard(singleCard, validIndices: validIndices, allowedMergeIds: allowedMergeIds, isSingleCard: true) {
+                    return [parsed]
+                }
             }
             if let single = parseSingleCard(dict, validIndices: validIndices, allowedMergeIds: allowedMergeIds, isSingleCard: true) {
                 return [single]
@@ -268,7 +410,7 @@ enum InferenceOutputParser {
     }
 
     private static func parseSummary(_ dict: [String: Any]) -> String {
-        let raw = dict["summary"] ?? dict["content"] ?? dict["points"]
+        let raw = dict["summary"] ?? dict["content"] ?? dict["points"] ?? dict["bullets"] ?? dict["details"] ?? dict["description"] ?? dict["text"]
         if let s = raw as? String {
             return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }

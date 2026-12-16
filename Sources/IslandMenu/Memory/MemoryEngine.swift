@@ -652,6 +652,10 @@ final class MemoryEngine: ObservableObject {
             // Auto-halve batch when multi-item output gets truncated.
             let half = Array(batch.prefix(max(1, batch.count / 2)))
             return try await summarizeNormalBatch(half, dateKey: dateKey, cfg: cfg)
+        } catch LocalInferenceError.invalidOutput where batch.count > 1 {
+            // Auto-halve batch so one problematic clip does not fail the entire batch.
+            let half = Array(batch.prefix(max(1, batch.count / 2)))
+            return try await summarizeNormalBatch(half, dateKey: dateKey, cfg: cfg)
         }
         return try commitDrafts(drafts, batch: batch, dateKey: dateKey, cfg: cfg)
     }

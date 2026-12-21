@@ -53,6 +53,9 @@ final class Preferences: ObservableObject {
         static let machineModel = "machineModel"
         static let machineFinish = "machineFinish"
         static let screenContent = "screenContent"
+        static let hidePrivacyIndicator = "hidePrivacyIndicator"
+        static let privacyHideMode = "privacyHideMode"
+        static let hidePrivacyMenuBarIcon = "hidePrivacyMenuBarIcon"
     }
 
     private let defaults = UserDefaults.standard
@@ -91,6 +94,18 @@ final class Preferences: ObservableObject {
 
     @Published var screenContent: ScreenContent {
         didSet { defaults.set(screenContent.rawValue, forKey: Key.screenContent) }
+    }
+
+    @Published var hidePrivacyIndicator: Bool {
+        didSet { defaults.set(hidePrivacyIndicator, forKey: Key.hidePrivacyIndicator) }
+    }
+
+    @Published var privacyHideMode: PrivacyHideMode {
+        didSet { defaults.set(privacyHideMode.rawValue, forKey: Key.privacyHideMode) }
+    }
+
+    @Published var hidePrivacyMenuBarIcon: Bool {
+        didSet { defaults.set(hidePrivacyMenuBarIcon, forKey: Key.hidePrivacyMenuBarIcon) }
     }
 
     /// Whether modules use their accent colours; off is the all-white look.
@@ -137,6 +152,9 @@ final class Preferences: ObservableObject {
         machineModel = defaults.string(forKey: Key.machineModel).flatMap(MachineModel.init)
         machineFinish = defaults.string(forKey: Key.machineFinish).flatMap(MachineFinish.init) ?? .standard
         screenContent = defaults.string(forKey: Key.screenContent).flatMap(ScreenContent.init) ?? .off
+        hidePrivacyIndicator = defaults.object(forKey: Key.hidePrivacyIndicator) as? Bool ?? false
+        privacyHideMode = defaults.string(forKey: Key.privacyHideMode).flatMap(PrivacyHideMode.init) ?? .all
+        hidePrivacyMenuBarIcon = defaults.object(forKey: Key.hidePrivacyMenuBarIcon) as? Bool ?? true
         let storedRules = defaults.data(forKey: Key.alertRules).flatMap { try? JSONDecoder().decode([String: AlertRule].self, from: $0) } ?? [:]
         alertRules = Self.defaultAlertRules.merging(storedRules.compactMap { key, rule in AlertKind(rawValue: key).map { ($0, rule) } }) { _, stored in stored }
     }

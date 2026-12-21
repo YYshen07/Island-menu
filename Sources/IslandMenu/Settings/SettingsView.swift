@@ -13,6 +13,9 @@ struct SettingsView: View {
             StickerSettings().tabItem { Label("贴纸", systemImage: "face.smiling") }.tag("stickers")
             MemorySettingsView().tabItem { Label("记忆", systemImage: "brain.head.profile") }.tag("memory")
             AlertSettings().tabItem { Label("提醒", systemImage: "bell.badge") }.tag("alerts")
+            if PrivacyIndicatorBlocker.shared.isSupported {
+                PrivacySettings().tabItem { Label("隐私遮蔽", systemImage: "eye.slash") }.tag("privacy")
+            }
             if Hardware.hasFans { FanSettings().tabItem { Label("风扇", systemImage: "fan") }.tag("fan") }
             BatterySettings().tabItem { Label("电池", systemImage: "battery.75percent") }.tag("battery")
         }

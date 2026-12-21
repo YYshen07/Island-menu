@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDrop.install()
         LogoLight.shared.setMode(Preferences.shared.logoMode)
         FanController.shared.start()
+        PrivacyIndicatorBlocker.shared.startIfEnabled()
         if #available(macOS 27.3, *) {
             let monitor = AlertMonitor()
             monitor.start()
@@ -52,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LogoLight.shared.restore()
         KeepAwake.shared.stop()
         FanController.shared.shutdown()
+        PrivacyIndicatorBlocker.shared.stopWatchers()
         if #available(macOS 27.3, *) { (alerts as? AlertMonitor)?.stop() }
     }
 

@@ -146,6 +146,7 @@ final class PrivacyIndicatorBlocker: ObservableObject {
                 self.clients = outcome.clients
                 self.statusError = outcome.error
                 if outcome.didRestart {
+                    IslandProbe.invalidate()
                     self.lastRestartAt = Date()
                     if !forceRestart { self.autoRestartsUsed += 1 }
                 }
@@ -174,8 +175,9 @@ final class PrivacyIndicatorBlocker: ObservableObject {
         var didRestart = false
 
         if uaOK, mode == .all {
-            var ids = PrivacyIndicatorCore.detectedClients().map(\.id)
-            if let selfID, !ids.contains(selfID) { ids.append(selfID) }
+            let ids = PrivacyIndicatorCore.detectedClients()
+                .map(\.id)
+                .filter { $0 != selfID }
             if !ids.isEmpty, !PrivacyIndicatorCore.setClients(ids, hidden: true) {
                 errorText = "无法写入灵动岛隐藏列表，请重新授权。"
             }
@@ -212,6 +214,7 @@ final class PrivacyIndicatorBlocker: ObservableObject {
             let updated = PrivacyIndicatorCore.detectedClients()
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if menuOK { IslandProbe.invalidate() }
                 self.isWorking = false
                 self.clients = updated
                 if !liveOK || !menuOK {
@@ -228,6 +231,7 @@ final class PrivacyIndicatorBlocker: ObservableObject {
             if ok { PrivacyIndicatorCore.restartMenuBarAgent() }
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if ok { IslandProbe.invalidate() }
                 self.isWorking = false
                 self.statusError = ok ? nil : "无法还原菜单栏图标设置，请检查控制中心偏好授权。"
             }
@@ -253,6 +257,7 @@ final class PrivacyIndicatorBlocker: ObservableObject {
             let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
             Task { @MainActor [weak self] in
                 guard let self, Preferences.shared.hidePrivacyIndicator else { return }
+                if bid == "com.apple.MenuBarAgent" { IslandProbe.invalidate() }
                 if bid == "com.apple.MenuBarAgent" || bid == PrivacyIndicatorCore.axAgentBundleID {
                     try? await Task.sleep(for: .seconds(1))
                 }

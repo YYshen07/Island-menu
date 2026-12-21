@@ -10,11 +10,18 @@ enum IslandProbe {
     private static let reach: CGFloat = 220
     private static let precision: CGFloat = 0.5
     private static var windows: Set<Int> = []
+    private static var ownerPIDs: Set<Int> = []
+
+    /// Drops cached MenuBarAgent window numbers (called after MenuBarAgent restarts).
+    static func invalidate() {
+        windows.removeAll()
+        ownerPIDs.removeAll()
+    }
 
     /// Whether the system island covers `point` (screen coordinates, origin bottom-left). Nil when
     /// the island's window cannot be found at all.
     static func contains(_ point: NSPoint) -> Bool? {
-        if windows.isEmpty { findWindows() }
+        if windows.isEmpty || currentOwnerPIDs() != ownerPIDs { findWindows() }
         guard !windows.isEmpty else { return nil }
         return windows.contains(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0))
     }
@@ -40,8 +47,13 @@ enum IslandProbe {
         return outside
     }
 
+    private static func currentOwnerPIDs() -> Set<Int> {
+        Set(NSRunningApplication.runningApplications(withBundleIdentifier: owner).map { Int($0.processIdentifier) })
+    }
+
     private static func findWindows() {
-        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: owner).map { Int($0.processIdentifier) })
+        let pids = currentOwnerPIDs()
+        ownerPIDs = pids
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         windows = Set(list.compactMap { window in
             guard let pid = window[kCGWindowOwnerPID as String] as? Int, pids.contains(pid) else { return nil }

@@ -112,6 +112,14 @@
 
 提醒基于 macOS 27.3 的实时活动实现，更早的系统上没有这项功能。
 
+### 查手机（微信巡检）与日程审核
+
+在「设置 → 查手机」或记忆页面顶栏可手动/定时通过 macOS「iPhone 镜像」自动巡检微信更新：
+
+- **本地确定性控制**：内置 `iphone-mirror-mcp`，在本地完成导航自愈、慢速下滑、6 小时与增量去重、多框/分层顶栏与预览交叉核验，以及聊天内上滑回溯拼接；始终排除静音/免打扰、折叠群聊、公众号、服务号、订阅号与文件传输助手。
+- **独立灵动岛提示**：巡检期间仅在灵动岛显示独立的「检查手机中」实时活动，不自动展开面板；按 Esc 可随时中止。
+- **日程归属审核**：本地大模型仅用于归纳总结与归属判断——本人明确承诺并经原文气泡核实的日程可沿用日历自动写入，他人安排自动跳过，归属不明确的进入卡片待审核区（「是我的 / 忽略」）。
+
 ### 隐私遮蔽（macOS 27.3）
 
 在 macOS 27.3 上，辅助功能类应用（如 BetterMouse、Rectangle 等）会触发系统常驻的「正在访问键盘和鼠标 / 辅助功能」灵动岛实时活动及菜单栏回退图标。可在设置 →「隐私遮蔽」中一键隐藏：
@@ -141,7 +149,10 @@ Island Menu 适配灵动岛和刘海两种屏幕形态：
 | 通用 | 图表配色、屏幕形态、登录时启动、防休眠亮度、是否显示公共 IP |
 | 机模 | 机身颜色、开盖时的屏幕内容 |
 | 贴纸 | 制作和摆放贴纸 |
+| 记忆 | 剪贴板采集、本地模型推理、敏感脱敏、Apple 日历 |
+| 查手机 | 定时/手动微信巡检、机型布局、关注名单与权限自检 |
 | 提醒 | 五项提醒的开关和阈值 |
+| 隐私遮蔽 | 隐藏 macOS 27.3 辅助功能灵动岛指示器与菜单栏图标 |
 | 风扇 | 风扇策略曲线 |
 | 电池 | 充电上限 |
 
@@ -193,6 +204,7 @@ open "build/Island Menu.app"
 - 「剪贴板记忆」（右键点击 3D 机模进入）默认关闭采集，需你在面板或「设置 → 记忆」中主动开启；采集记录、OCR 文本与摘要保存在本机 `~/Library/Application Support/IslandMenu/memory/`（权限 `0700`/`0600`），支持写盘前确定性敏感脱敏与一键清空历史。
 - 剪贴板总结默认开启「仅限本机回环地址」（`127.0.0.1` / `localhost`）并拒绝 HTTP 重定向，兼容本机 Ollama、LM Studio、llama.cpp、vLLM、MLX-VLM 等 OpenAI 兼容服务；仅当你主动关闭回环限制并配置远程地址时才会请求外部端点。
 - 日历同步支持 `.ics` 确认（无需日历权限）与 EventKit 直写两种方式；仅在你主动授权后才会读取本机可写日历并将你选择或允许自动添加的日程写入指定日历。
+- 「查手机（微信）」默认关闭，开启后通过内置 `iphone-mirror-mcp` 在本机读取「iPhone 镜像」画面（需为 Island Menu 授权屏幕录制与辅助功能）；调试日志与状态文件仅保存在本机（权限 `0600`），不记录聊天正文或联系人，仅保存脱敏统计与预览哈希。
 
 ## 目录
 
@@ -217,4 +229,5 @@ open "build/Island Menu.app"
 [LogoLight](https://github.com/Ark0N/LogoLight)、
 [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit)、
 [stats](https://github.com/exelban/stats)、
-[macmon](https://github.com/vladkens/macmon)。
+[macmon](https://github.com/vladkens/macmon)、
+[iphone-mirror-mcp](https://github.com/orshih6/iphone-mirror-mcp)。

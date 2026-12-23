@@ -253,7 +253,7 @@ syspolicy_check distribution "Island Menu.app"
 - 提交时**按路径逐个 `git add`**，不要 `git add -A`：`assets/` 和 `tools/` 里会有其他工具中途生成的文件。
 - 不进仓库的东西（已在 `.gitignore`）：`assets/reference/`（拆机参考照片，第三方版权）、`refs/`（参考项目的克隆）、`tools/`（除验收脚本外）、`.blend1`、渲染日志、`build/`。
 - 截图公开前检查：网络栏（IP）、进程列表、壁纸、贴纸内容。
-- 参考并致谢的 MIT 项目：logoctl、LogoLight、DynamicNotchKit、stats、macmon。SMC 的读写实现来自 stats。
+- 参考并致谢的 MIT 项目：logoctl、LogoLight、DynamicNotchKit、stats、macmon、iphone-mirror-mcp。SMC 的读写实现来自 stats。
 
 ## 7. 已知限制和没验证过的东西
 

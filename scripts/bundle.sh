@@ -42,6 +42,9 @@ for model in macbook-pro-14 macbook-pro-14-notch macbook-pro-16-notch macbook-ai
     cp "assets/model/$model.usdz" "$APP/Contents/Resources/"
 done
 cp assets/icon/AppIcon.icns "$APP/Contents/Resources/"
+if [ -f "$MIRROR_SRC/LICENSE" ]; then
+    cp "$MIRROR_SRC/LICENSE" "$APP/Contents/Resources/iphone-mirror-mcp-LICENSE.txt"
+fi
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
 mkdir -p "$APP/Contents/PlugIns"
 cp -R Widgets/build/Release/IslandMenuWidgets.appex "$APP/Contents/PlugIns/"

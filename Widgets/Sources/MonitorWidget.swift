@@ -7,6 +7,7 @@ struct IslandMenuWidgets: WidgetBundle {
     var body: some Widget {
         MonitorActivityWidget()
         MemorySummaryActivityWidget()
+        PhoneCheckActivityWidget()
     }
 }
 

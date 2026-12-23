@@ -15,6 +15,8 @@ struct CapturedClipPayload: Sendable {
     let thumbDataUrl: String?
     let width: Int?
     let height: Int?
+    var source: MemorySource = .clipboard
+    var chatTitle: String? = nil
 }
 
 /// Deterministic local redactor executed before disk write / model send and on model output.

@@ -86,5 +86,7 @@ public enum IslandLink {
     public static let openPanel = URL(string: "islandmenu://panel")!
     /// Opening this URL jumps straight to the Clipboard Memory dual-column view.
     public static let openMemory = URL(string: "islandmenu://memory")!
+    /// Opening this URL opens Memory and triggers a WeChat phone check.
+    public static let checkPhone = URL(string: "islandmenu://check-phone")!
     public static let scheme = "islandmenu"
 }

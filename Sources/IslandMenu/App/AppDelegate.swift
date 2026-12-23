@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "memory":
                 island?.state.mode = .memory
                 island?.setOpen(true)
+            case "check-phone":
+                memory.runPhoneCheckNow()
             case "panel":
                 island?.state.mode = .monitor
                 island?.setOpen(true)

@@ -11,6 +11,7 @@ targets:
     sources:
       - path: Sources
       - path: ../Sources/IslandShared/MonitorActivity.swift
+      - path: ../Sources/IslandShared/PhoneCheckActivity.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.yan.islandmenu.widgets

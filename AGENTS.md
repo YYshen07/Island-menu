@@ -20,7 +20,7 @@ macOS performance monitor that expands out of the Dynamic Island on the PROLED M
   app draws a 185 x 32 pt stand-in notch. Not yet run on real notch hardware or on anything older than macOS 27.3.
 - Quit: `pkill -x IslandMenu` (or the menu bar icon → 退出)
 
-No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+Run the offline WeChat replay tests with `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift test`. No linter is set up yet. Plain `swift build` needs `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
 
 ## Layout
 
@@ -34,6 +34,8 @@ No tests or linter are set up yet. Plain `swift build` needs `DEVELOPER_DIR=/App
 - `Sources/IslandMenuHelper/` — root launch daemon that writes fan speeds (registered with `SMAppService.daemon`).
 - `Sources/IslandMenu/Settings/` — preferences store and the settings window.
 - `Sources/IslandMenu/Drop/` — AirDrop drop zone.
+- `Sources/IslandMenu/Memory/` — Clipboard Memory & scheduled "查手机" WeChat check (`IPhoneMirrorMCPClient`, `WeChatScreenParser`, `WeChatPhoneChecker`), talking to the bundled `Contents/MacOS/iphone-mirror-mcp` (built by `bundle.sh` from `refs/iphone-mirror-mcp`). Trigger via `islandmenu://check-phone`; requires Screen Recording + Accessibility granted to `Island Menu.app` and uses managed `zh-Hans` OCR config at `Application Support/IslandMenu/memory/iphone-mirror-config.json`.
+- `WeChatPatrol.swift` and `WeChatScan.swift` own local navigation, the list survey and selection on return. Only MemoryEngine uses inference for summaries. The bundled helper needs `scripts/MirrorHints.swift` via `scripts/patch_iphone_mirror.py`.
 - `docs/MAINTENANCE.md` — maintenance handbook (Chinese): how each feature works, debugging table, release
   steps, what is untested. Keep it in step with this file when either changes.
 - `mockup/` — static web design mockup with simulated data.

@@ -86,6 +86,7 @@ final class IslandController {
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
+        memory.onManualPhoneCheck = { [weak self] in self?.setOpen(false) }
         layout()
         panel.orderFrontRegardless()
         installMonitors()

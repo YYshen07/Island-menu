@@ -9,6 +9,7 @@ let package = Package(
     name: "IslandMenu",
     platforms: [.macOS("26.0")],
     targets: [
+        .testTarget(name: "IslandMenuTests", dependencies: ["IslandMenu"]),
         .target(
             name: "IslandShared",
             path: "Sources/IslandShared",

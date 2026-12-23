@@ -13,6 +13,8 @@ final class MemoryStore {
     private let imagesDir: URL
     private let configURL: URL
     private let summariesURL: URL
+    private let wechatStateURL: URL
+    var mirrorConfigURL: URL { baseURL.appendingPathComponent("iphone-mirror-config.json") }
     private let fm = FileManager.default
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -33,6 +35,7 @@ final class MemoryStore {
         self.imagesDir = baseURL.appendingPathComponent("images", isDirectory: true)
         self.configURL = baseURL.appendingPathComponent("config.json")
         self.summariesURL = baseURL.appendingPathComponent("summaries.json")
+        self.wechatStateURL = baseURL.appendingPathComponent("wechat-state.json")
         ensureDirectories()
         if importLegacyIfEmpty {
             importLegacyOrcaStoreIfNeeded()
@@ -106,6 +109,22 @@ final class MemoryStore {
         writeJSON(summaries, to: summariesURL)
     }
 
+    func loadWeChatState() -> WeChatCheckState {
+        if case .loaded(let state) = loadJSON(WeChatCheckState.self, from: wechatStateURL) {
+            return state
+        }
+        return WeChatCheckState()
+    }
+
+    @discardableResult
+    func saveWeChatState(_ state: WeChatCheckState) -> Bool {
+        writeJSON(state, to: wechatStateURL)
+    }
+
+    func clearWeChatState() {
+        try? fm.removeItem(at: wechatStateURL)
+    }
+
     func loadDayClips(_ dateKey: String) -> StoreLoadResult<[ClipItem]> {
         guard Self.isValidDateKey(dateKey) else { return .corrupted("无效日期键") }
         return loadJSON([ClipItem].self, from: clipsDir.appendingPathComponent("\(dateKey).json"))
@@ -156,7 +175,7 @@ final class MemoryStore {
             for f in imgs { try? fm.removeItem(at: imagesDir.appendingPathComponent(f)) }
         }
         if let rootFiles = try? fm.contentsOfDirectory(atPath: baseURL.path) {
-            for f in rootFiles where f == "summaries.json" || f.hasPrefix("summaries.json.corrupt-") {
+            for f in rootFiles where f == "summaries.json" || f.hasPrefix("summaries.json.corrupt-") || f == "wechat-state.json" {
                 try? fm.removeItem(at: baseURL.appendingPathComponent(f))
             }
         }
@@ -174,14 +193,15 @@ final class MemoryStore {
                 clips = []
             }
             let imgs = clips.filter { $0.kind == .image || $0.kind == .pdf }.count
-            map[dk] = CalendarDaySummary(dateKey: dk, clipCount: clips.count, imageCount: imgs, summaryCount: 0)
+            let phoneCount = clips.filter { $0.source == .phoneWeChat }.count
+            map[dk] = CalendarDaySummary(dateKey: dk, clipCount: clips.count, imageCount: imgs, summaryCount: 0, phoneClipCount: phoneCount)
         }
         for s in summaries {
             if var existing = map[s.dateKey] {
                 existing.summaryCount += 1
                 map[s.dateKey] = existing
             } else {
-                map[s.dateKey] = CalendarDaySummary(dateKey: s.dateKey, clipCount: 0, imageCount: 0, summaryCount: 1)
+                map[s.dateKey] = CalendarDaySummary(dateKey: s.dateKey, clipCount: 0, imageCount: 0, summaryCount: 1, phoneClipCount: 0)
             }
         }
         return map.values.sorted { $0.dateKey > $1.dateKey }
@@ -190,18 +210,20 @@ final class MemoryStore {
     func daySummary(for dateKey: String, clips: [ClipItem], summaries: [MemoryEntry]) -> CalendarDaySummary? {
         let sumCount = summaries.filter { $0.dateKey == dateKey }.count
         let imgCount = clips.filter { $0.kind == .image || $0.kind == .pdf }.count
+        let phoneCount = clips.filter { $0.source == .phoneWeChat }.count
         guard !clips.isEmpty || sumCount > 0 else { return nil }
-        return CalendarDaySummary(dateKey: dateKey, clipCount: clips.count, imageCount: imgCount, summaryCount: sumCount)
+        return CalendarDaySummary(dateKey: dateKey, clipCount: clips.count, imageCount: imgCount, summaryCount: sumCount, phoneClipCount: phoneCount)
     }
 
     func exportMarkdown(summaries: [MemoryEntry], dateKey: String? = nil) -> (filename: String, content: String) {
         let list = dateKey.map { dk in summaries.filter { $0.dateKey == dk } } ?? summaries
         let label = dateKey ?? MemoryDate.dateKey()
-        var lines = ["# 剪贴板记忆导出 (\(label))", "", "共 \(list.count) 份本地剪贴板记忆摘要。", ""]
+        var lines = ["# Island Menu 记忆导出 (\(label))", "", "共 \(list.count) 份本地记忆摘要。", ""]
         for entry in list {
             lines.append("## \(entry.title)")
             let imgPart = entry.imageCount > 0 ? " · 含 \(entry.imageCount) 图" : ""
-            lines.append("> \(entry.dateKey) \(entry.exactTime) · \(entry.itemCount) 条来源\(imgPart)")
+            let srcPart = entry.isFromPhoneCheck ? " · 查手机 · 微信" : ""
+            lines.append("> \(entry.dateKey) \(entry.exactTime) · \(entry.itemCount) 条来源\(srcPart)\(imgPart)")
             lines.append("")
             lines.append(entry.summary)
             if !entry.schedules.isEmpty {

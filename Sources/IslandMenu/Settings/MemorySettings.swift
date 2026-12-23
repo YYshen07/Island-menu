@@ -323,7 +323,7 @@ struct MemorySettingsView: View {
     }
 }
 
-private struct FlowTagLayout: Layout {
+struct FlowTagLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

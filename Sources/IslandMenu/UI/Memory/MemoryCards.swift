@@ -26,6 +26,12 @@ enum MemoryPalette {
     static let cardFill = Color(red: 0.955, green: 0.96, blue: 0.972)
     static let cardHighlightFill = Color.white
     static let cardSubFill = Color(red: 0.90, green: 0.915, blue: 0.94)
+    static let wechatAccent = Color(red: 0.04, green: 0.74, blue: 0.40)
+    static let wechatInk = Color(red: 0.03, green: 0.46, blue: 0.25)
+    static let wechatNeon = Color(red: 0.14, green: 0.94, blue: 0.56)
+    static let wechatCardFill = Color(red: 0.925, green: 0.978, blue: 0.948)
+    static let wechatCardHighlightFill = Color(red: 0.968, green: 0.996, blue: 0.980)
+    static let wechatSubFill = Color(red: 0.855, green: 0.945, blue: 0.895)
     static let inkPrimary = Color(red: 0.09, green: 0.10, blue: 0.13)
     static let inkSecondary = Color(red: 0.36, green: 0.40, blue: 0.47)
     static let inkTertiary = Color(red: 0.50, green: 0.54, blue: 0.60)
@@ -42,6 +48,10 @@ enum MemoryPalette {
         var hash = 5381
         for byte in id.utf8 { hash = ((hash << 5) &+ hash) &+ Int(byte) }
         return neonColors[abs(hash) % neonColors.count]
+    }
+
+    static func accent(for entry: MemoryEntry) -> Color {
+        entry.isFromPhoneCheck ? wechatNeon : neon(for: entry.id)
     }
 }
 
@@ -90,6 +100,21 @@ struct ClipNotificationCard: View {
         return clip.summarized ? 0.70 : 0.98
     }
 
+    private var isPhoneWeChat: Bool { clip.source == .phoneWeChat }
+
+    private var surfaceFill: Color {
+        if isPhoneWeChat {
+            return (isHighlighted || isHovering) ? MemoryPalette.wechatCardHighlightFill : MemoryPalette.wechatCardFill
+        }
+        return (isHighlighted || isHovering) ? MemoryPalette.cardHighlightFill : MemoryPalette.cardFill
+    }
+
+    private var borderStrokeColor: Color {
+        if errorMessage != nil { return Color(red: 0.92, green: 0.22, blue: 0.24) }
+        if isHighlighted { return isPhoneWeChat ? MemoryPalette.wechatAccent : (accentColor ?? .cyan) }
+        return isPhoneWeChat ? MemoryPalette.wechatAccent.opacity(0.32) : Color.black.opacity(0.08)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             headerRow
@@ -121,26 +146,34 @@ struct ClipNotificationCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, isPhoneWeChat ? 15 : 12)
+        .padding(.trailing, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHighlighted || isHovering ? MemoryPalette.cardHighlightFill : MemoryPalette.cardFill)
+                .fill(surfaceFill)
         )
+        .overlay(alignment: .leading) {
+            if isPhoneWeChat {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(MemoryPalette.wechatAccent)
+                    .frame(width: 3.5)
+                    .padding(.vertical, 7)
+                    .padding(.leading, 4)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
-                    errorMessage != nil
-                        ? Color(red: 0.92, green: 0.22, blue: 0.24)
-                        : (isHighlighted ? (accentColor ?? .cyan) : Color.black.opacity(0.08)),
-                    lineWidth: (errorMessage != nil || isHighlighted) ? 1.6 : 0.7
+                    borderStrokeColor,
+                    lineWidth: (errorMessage != nil || isHighlighted) ? 1.6 : (isPhoneWeChat ? 1.0 : 0.7)
                 )
         )
         .shadow(
             color: errorMessage != nil
                 ? Color.red.opacity(0.28)
-                : (isHighlighted ? (accentColor ?? .cyan).opacity(0.32) : .black.opacity(0.14)),
+                : (isHighlighted ? (isPhoneWeChat ? MemoryPalette.wechatAccent : (accentColor ?? .cyan)).opacity(0.32) : .black.opacity(0.14)),
             radius: (errorMessage != nil || isHighlighted) ? 8 : 3,
             y: 2
         )
@@ -156,13 +189,31 @@ struct ClipNotificationCard: View {
 
     private var headerRow: some View {
         HStack(spacing: 6) {
-            Image(systemName: clip.kind.symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(kindTint)
-            Text(clip.app?.isEmpty == false ? clip.app! : clip.kind.label)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(MemoryPalette.inkPrimary)
-                .lineLimit(1)
+            if isPhoneWeChat {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("查手机 · 微信")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(MemoryPalette.wechatInk)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(MemoryPalette.wechatAccent.opacity(0.16))
+                .clipShape(Capsule())
+
+                Text(clip.chatTitle?.isEmpty == false ? clip.chatTitle! : "微信消息")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(MemoryPalette.inkPrimary)
+                    .lineLimit(1)
+            } else {
+                Image(systemName: clip.kind.symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(kindTint)
+                Text(clip.app?.isEmpty == false ? clip.app! : clip.kind.label)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(MemoryPalette.inkPrimary)
+                    .lineLimit(1)
+            }
             if let lang = clip.language {
                 Text(lang.uppercased())
                     .font(.system(size: 9, weight: .semibold))
@@ -257,6 +308,7 @@ struct SummaryTopicCard: View {
     let isHighlighted: Bool
     let isDimmedBySelection: Bool
     let onCopy: (String) -> Void
+    let onReviewSchedule: (String, Bool) -> Void
     let onAddCalendar: (String) -> Void
     let onDelete: () -> Void
     let onHover: (Bool) -> Void
@@ -272,10 +324,20 @@ struct SummaryTopicCard: View {
             .filter { !$0.isEmpty }
     }
 
+    private var isPhoneCard: Bool { entry.isFromPhoneCheck }
+
+    private var surfaceFill: Color {
+        if isPhoneCard {
+            return (isHighlighted || isHovering) ? MemoryPalette.wechatCardHighlightFill : MemoryPalette.wechatCardFill
+        }
+        return (isHighlighted || isHovering) ? MemoryPalette.cardHighlightFill : MemoryPalette.cardFill
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             headerRow
             summaryLinesView
+            ForEach(entry.pendingSchedules) { reviewRow($0) }
             if !entry.schedules.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(entry.schedules) { sc in
@@ -285,16 +347,29 @@ struct SummaryTopicCard: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, isPhoneCard ? 17 : 14)
+        .padding(.trailing, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(isHighlighted || isHovering ? MemoryPalette.cardHighlightFill : MemoryPalette.cardFill)
+                .fill(surfaceFill)
         )
+        .overlay(alignment: .leading) {
+            if isPhoneCard {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(MemoryPalette.wechatAccent)
+                    .frame(width: 3.5)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 4.5)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(isHighlighted ? accentColor : Color.black.opacity(0.08), lineWidth: isHighlighted ? 1.6 : 0.7)
+                .stroke(
+                    isHighlighted ? accentColor : (isPhoneCard ? MemoryPalette.wechatAccent.opacity(0.32) : Color.black.opacity(0.08)),
+                    lineWidth: isHighlighted ? 1.6 : (isPhoneCard ? 1.0 : 0.7)
+                )
         )
         .shadow(color: isHighlighted ? accentColor.opacity(0.34) : .black.opacity(0.16), radius: isHighlighted ? 10 : 4, y: 2)
         .opacity(isDimmedBySelection && !isHighlighted && !isHovering ? 0.48 : 1.0)
@@ -317,6 +392,17 @@ struct SummaryTopicCard: View {
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(MemoryPalette.inkPrimary)
                 .lineLimit(2)
+            if isPhoneCard {
+                HStack(spacing: 3) {
+                    Image(systemName: "iphone").font(.system(size: 9, weight: .semibold))
+                    Text(entry.isMixedSource ? "微信 + 剪贴板" : "查手机 · 微信")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(MemoryPalette.wechatInk)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(MemoryPalette.wechatAccent.opacity(0.16))
+                .clipShape(Capsule())
+            }
             if entry.hasSensitive {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 10.5))
@@ -374,46 +460,6 @@ struct SummaryTopicCard: View {
                 .buttonStyle(.plain)
             }
         }
-    }
-
-    private func scheduleRow(_ sc: ScheduleItem) -> some View {
-        let busy = writingScheduleIDs.contains(sc.id)
-        return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sc.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(MemoryPalette.inkPrimary)
-                    .lineLimit(1)
-                Text(sc.location.map { "\(sc.timeText) · \($0)" } ?? sc.timeText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(MemoryPalette.inkSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            Button { onAddCalendar(sc.id) } label: {
-                Text(busy ? "写入中" : (sc.isAddedToApple ? "已写入" : "写入日历"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(sc.isAddedToApple ? Color(red: 0.08, green: 0.56, blue: 0.28) : MemoryPalette.inkPrimary)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(sc.isAddedToApple ? Color.green.opacity(0.16) : Color.white)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(busy || sc.isAddedToApple)
-
-            Button { onCopy(sc.copyText) } label: {
-                Text("复制")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(MemoryPalette.inkSecondary)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(Color.white.opacity(0.75))
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MemoryPalette.cardSubFill))
     }
 
     private func markdownText(_ raw: String) -> Text {

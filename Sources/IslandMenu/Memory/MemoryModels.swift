@@ -1,5 +1,73 @@
 import Foundation
 
+enum MemorySource: String, Codable, CaseIterable, Hashable {
+    case clipboard
+    case phoneWeChat = "phone_wechat"
+
+    var label: String {
+        switch self {
+        case .clipboard: "剪贴板"
+        case .phoneWeChat: "查手机 · 微信"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .clipboard: "doc.on.clipboard"
+        case .phoneWeChat: "iphone"
+        }
+    }
+}
+
+enum PhoneCheckScope: String, Codable, CaseIterable {
+    case allUpdated = "all_updated"
+    case watchlistOnly = "watchlist_only"
+
+    var title: String {
+        switch self {
+        case .allUpdated: "全部有更新会话"
+        case .watchlistOnly: "仅关注列表"
+        }
+    }
+}
+
+enum PhoneCheckStatus: Equatable {
+    case idle
+    case checking(String)
+    case upToDate(String)
+    case updated(Int, String)
+    case error(String)
+
+    var label: String {
+        switch self {
+        case .idle: "查手机待命"
+        case .checking(let step): step
+        case .upToDate(let time): "微信无新消息 · \(time)"
+        case .updated(let count, let time): "新增 \(count) 个会话 · \(time)"
+        case .error(let msg): msg
+        }
+    }
+
+    var isError: Bool {
+        if case .error = self { return true }
+        return false
+    }
+}
+
+struct WeChatConversationDigest: Codable, Equatable {
+    var chatTitle: String
+    var lastPreview: String
+    var lastTimeLabel: String
+    var lastDetailFingerprint: String
+    var recentLineHashes: [String]? = nil
+    var updatedAt: Double
+}
+
+struct WeChatCheckState: Codable, Equatable {
+    var lastCheckedAt: Double?
+    var conversations: [String: WeChatConversationDigest] = [:]
+}
+
 enum ClipKind: String, Codable, CaseIterable, Hashable {
     case text, code, link, image, file, pdf
 
@@ -142,12 +210,15 @@ struct ClipItem: Codable, Identifiable, Equatable {
     var count: Int
     var summarized: Bool
     var summaryId: String?
+    var source: MemorySource = .clipboard
+    var chatTitle: String? = nil
 
     init(
         id: String, dateKey: String, time: Double, exactTime: String, kind: ClipKind,
         app: String? = nil, text: String? = nil, ocrText: String? = nil, thumbDataUrl: String? = nil,
         width: Int? = nil, height: Int? = nil, url: String? = nil, language: String? = nil,
-        count: Int = 1, summarized: Bool = false, summaryId: String? = nil
+        count: Int = 1, summarized: Bool = false, summaryId: String? = nil,
+        source: MemorySource = .clipboard, chatTitle: String? = nil
     ) {
         self.id = id
         self.dateKey = dateKey
@@ -165,6 +236,8 @@ struct ClipItem: Codable, Identifiable, Equatable {
         self.count = count
         self.summarized = summarized
         self.summaryId = summaryId
+        self.source = source
+        self.chatTitle = chatTitle
     }
 
     init(from decoder: Decoder) throws {
@@ -185,139 +258,8 @@ struct ClipItem: Codable, Identifiable, Equatable {
         count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 1
         summarized = try c.decodeIfPresent(Bool.self, forKey: .summarized) ?? false
         summaryId = try c.decodeIfPresent(String.self, forKey: .summaryId)
-    }
-}
-
-struct ScheduleItem: Codable, Identifiable, Equatable, Hashable {
-    var id: String
-    var title: String
-    var timeText: String
-    var startIso: String?
-    var endIso: String?
-    var allDay: Bool?
-    var location: String?
-    var notes: String?
-    var copyText: String
-    var addedTo: [String]?
-    var eventIdentifier: String?
-
-    var isAddedToApple: Bool {
-        addedTo?.contains("apple") == true
-    }
-
-    init(
-        id: String = UUID().uuidString, title: String, timeText: String,
-        startIso: String? = nil, endIso: String? = nil, allDay: Bool? = nil,
-        location: String? = nil, notes: String? = nil, copyText: String,
-        addedTo: [String]? = nil, eventIdentifier: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.timeText = timeText
-        self.startIso = startIso
-        self.endIso = endIso
-        self.allDay = allDay
-        self.location = location
-        self.notes = notes
-        self.copyText = copyText
-        self.addedTo = addedTo
-        self.eventIdentifier = eventIdentifier
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "待办事项"
-        timeText = try c.decodeIfPresent(String.self, forKey: .timeText) ?? "待定"
-        startIso = try c.decodeIfPresent(String.self, forKey: .startIso)
-        endIso = try c.decodeIfPresent(String.self, forKey: .endIso)
-        allDay = try c.decodeIfPresent(Bool.self, forKey: .allDay)
-        location = try c.decodeIfPresent(String.self, forKey: .location)
-        notes = try c.decodeIfPresent(String.self, forKey: .notes)
-        copyText = try c.decodeIfPresent(String.self, forKey: .copyText) ?? "【日程】\(title)"
-        addedTo = try c.decodeIfPresent([String].self, forKey: .addedTo)
-        eventIdentifier = try c.decodeIfPresent(String.self, forKey: .eventIdentifier)
-        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "sc-\(title.hashValue)-\(timeText.hashValue)"
-    }
-
-    static func make(
-        title: String?, timeText: String?, startIso: String?, endIso: String?,
-        allDay: Bool?, location: String?, notes: String?
-    ) -> ScheduleItem? {
-        let cleanTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanTime = (timeText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty || !cleanTime.isEmpty else { return nil }
-        let finalTitle = cleanTitle.isEmpty ? "待办事项" : cleanTitle
-        let finalTime = cleanTime.isEmpty ? "待定" : cleanTime
-        let loc = nonEmpty(location)
-        let note = nonEmpty(notes)
-        var parts = ["【日程】\(finalTitle)"]
-        if !cleanTime.isEmpty { parts.append("时间：\(cleanTime)") }
-        if let loc { parts.append("地点：\(loc)") }
-        if let note { parts.append("备注：\(note)") }
-        return ScheduleItem(
-            id: UUID().uuidString, title: finalTitle, timeText: finalTime,
-            startIso: nonEmpty(startIso), endIso: nonEmpty(endIso), allDay: allDay,
-            location: loc, notes: note, copyText: parts.joined(separator: "\n")
-        )
-    }
-
-    private static func nonEmpty(_ s: String?) -> String? {
-        guard let trimmed = s?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
-    }
-}
-
-struct MemoryEntry: Codable, Identifiable, Equatable {
-    let id: String
-    let dateKey: String
-    var createdAt: Double
-    var exactTime: String
-    var title: String
-    var summary: String
-    var schedules: [ScheduleItem]
-    var categories: [ClipKind]
-    var clipIds: [String]
-    var itemCount: Int
-    var imageCount: Int
-    var hasSensitive: Bool
-    var legacy: Bool?
-
-    init(
-        id: String, dateKey: String, createdAt: Double, exactTime: String, title: String,
-        summary: String, schedules: [ScheduleItem], categories: [ClipKind], clipIds: [String],
-        itemCount: Int, imageCount: Int, hasSensitive: Bool, legacy: Bool? = nil
-    ) {
-        self.id = id
-        self.dateKey = dateKey
-        self.createdAt = createdAt
-        self.exactTime = exactTime
-        self.title = title
-        self.summary = summary
-        self.schedules = schedules
-        self.categories = categories
-        self.clipIds = clipIds
-        self.itemCount = itemCount
-        self.imageCount = imageCount
-        self.hasSensitive = hasSensitive
-        self.legacy = legacy
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        dateKey = try c.decode(String.self, forKey: .dateKey)
-        createdAt = try c.decode(Double.self, forKey: .createdAt)
-        exactTime = try c.decode(String.self, forKey: .exactTime)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "剪贴板摘要"
-        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
-        schedules = try c.decodeIfPresent([ScheduleItem].self, forKey: .schedules) ?? []
-        let rawKinds = try c.decodeIfPresent([String].self, forKey: .categories) ?? []
-        categories = rawKinds.compactMap(ClipKind.init(rawValue:))
-        clipIds = try c.decodeIfPresent([String].self, forKey: .clipIds) ?? []
-        itemCount = try c.decodeIfPresent(Int.self, forKey: .itemCount) ?? clipIds.count
-        imageCount = try c.decodeIfPresent(Int.self, forKey: .imageCount) ?? 0
-        hasSensitive = try c.decodeIfPresent(Bool.self, forKey: .hasSensitive) ?? false
-        legacy = try c.decodeIfPresent(Bool.self, forKey: .legacy)
+        source = (try? c.decodeIfPresent(MemorySource.self, forKey: .source)) ?? .clipboard
+        chatTitle = try c.decodeIfPresent(String.self, forKey: .chatTitle)
     }
 }
 
@@ -327,13 +269,16 @@ struct CalendarDaySummary: Identifiable, Equatable {
     var clipCount: Int
     var imageCount: Int
     var summaryCount: Int
+    var phoneClipCount: Int = 0
 }
 
 struct MemorySettings: Codable, Equatable {
     static let intervalOptions = [5, 15, 30, 60]
+    static let phoneIntervalOptions = [30, 60, 120, 240, 360]
     static let warmIdleOptions = [0, 5, 15, 30]
     static let contextOptions = [4096, 8192, 16384, 32768]
     static let maxOutputOptions = [512, 1024, 2048, 4096]
+    static let phoneMaxChatsOptions = [3, 5, 8, 12]
 
     var intervalMinutes: Int = 15
     var warmIdleMinutes: Int = 5
@@ -359,6 +304,15 @@ struct MemorySettings: Codable, Equatable {
     var appleCalendarMode: AppleCalendarMode = .eventkit
     var appleCalendarId: String = ""
     var appleCalendarName: String = ""
+    var phoneCheckEnabled: Bool = false
+    var phoneCheckIntervalMinutes: Int = 120
+    var phoneCheckScope: PhoneCheckScope = .allUpdated
+    var phoneCheckWatchlist: String = ""
+    var phoneCheckMaxChatsPerRun: Int = 5
+    var phoneCheckIgnoreOfficial: Bool = true
+    var phoneCheckAutoSummarize: Bool = true
+    var phoneCheckMCPPath: String = ""
+    var phoneLayoutPreset: PhoneLayoutPreset = .auto
 
     init() {}
 
@@ -396,6 +350,17 @@ struct MemorySettings: Codable, Equatable {
         appleCalendarMode = (try? c.decodeIfPresent(AppleCalendarMode.self, forKey: .appleCalendarMode)) ?? .eventkit
         appleCalendarId = try c.decodeIfPresent(String.self, forKey: .appleCalendarId) ?? ""
         appleCalendarName = try c.decodeIfPresent(String.self, forKey: .appleCalendarName) ?? ""
+        phoneCheckEnabled = try c.decodeIfPresent(Bool.self, forKey: .phoneCheckEnabled) ?? false
+        let piv = try c.decodeIfPresent(Int.self, forKey: .phoneCheckIntervalMinutes) ?? def.phoneCheckIntervalMinutes
+        phoneCheckIntervalMinutes = Self.phoneIntervalOptions.contains(piv) ? piv : def.phoneCheckIntervalMinutes
+        phoneCheckScope = (try? c.decodeIfPresent(PhoneCheckScope.self, forKey: .phoneCheckScope)) ?? def.phoneCheckScope
+        phoneCheckWatchlist = try c.decodeIfPresent(String.self, forKey: .phoneCheckWatchlist) ?? ""
+        let maxChats = try c.decodeIfPresent(Int.self, forKey: .phoneCheckMaxChatsPerRun) ?? def.phoneCheckMaxChatsPerRun
+        phoneCheckMaxChatsPerRun = Self.phoneMaxChatsOptions.contains(maxChats) ? maxChats : def.phoneCheckMaxChatsPerRun
+        phoneCheckIgnoreOfficial = try c.decodeIfPresent(Bool.self, forKey: .phoneCheckIgnoreOfficial) ?? def.phoneCheckIgnoreOfficial
+        phoneCheckAutoSummarize = try c.decodeIfPresent(Bool.self, forKey: .phoneCheckAutoSummarize) ?? def.phoneCheckAutoSummarize
+        phoneCheckMCPPath = try c.decodeIfPresent(String.self, forKey: .phoneCheckMCPPath) ?? ""
+        phoneLayoutPreset = (try? c.decodeIfPresent(PhoneLayoutPreset.self, forKey: .phoneLayoutPreset)) ?? def.phoneLayoutPreset
     }
 
     /// Normalized OpenAI-compatible base URL (strips trailing slash and `/v1`).
@@ -412,20 +377,43 @@ struct MemorySettings: Codable, Equatable {
         return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
+    static func phoneIntervalShortLabel(_ minutes: Int) -> String {
+        minutes < 60 ? "\(minutes)分" : "\(minutes / 60)小时"
+    }
+
+    static func phoneIntervalFullLabel(_ minutes: Int) -> String {
+        minutes < 60 ? "每 \(minutes) 分钟" : "每 \(minutes / 60) 小时"
+    }
+
+    var watchlistTags: [String] {
+        Self.splitTags(phoneCheckWatchlist)
+    }
+
+    mutating func setWatchlistTags(_ tags: [String]) {
+        phoneCheckWatchlist = Self.joinUniqueTags(tags)
+    }
+
     var customRuleTags: [String] {
-        customSensitiveRules
-            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == "\n" || $0 == ";" || $0 == "；" })
+        Self.splitTags(customSensitiveRules)
+    }
+
+    mutating func setCustomRuleTags(_ tags: [String]) {
+        customSensitiveRules = Self.joinUniqueTags(tags)
+    }
+
+    private static func splitTags(_ raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "," || $0 == "，" || $0 == "\n" || $0 == ";" || $0 == "；" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
     }
 
-    mutating func setCustomRuleTags(_ tags: [String]) {
+    private static func joinUniqueTags(_ tags: [String]) -> String {
         var unique: [String] = []
         for tag in tags {
             let clean = tag.trimmingCharacters(in: .whitespacesAndNewlines)
             if !clean.isEmpty, !unique.contains(clean) { unique.append(clean) }
         }
-        customSensitiveRules = unique.joined(separator: ", ")
+        return unique.joined(separator: ", ")
     }
 }
 

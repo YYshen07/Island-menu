@@ -76,6 +76,9 @@ struct MemoryCalendarView: View {
                             if (info?.clipCount ?? 0) > 0 {
                                 Circle().fill(MemoryPalette.neonColors[0]).frame(width: 4, height: 4)
                             }
+                            if (info?.phoneClipCount ?? 0) > 0 {
+                                Circle().fill(MemoryPalette.wechatNeon).frame(width: 4, height: 4)
+                            }
                             if (info?.imageCount ?? 0) > 0 {
                                 Circle().fill(MemoryPalette.neonColors[1]).frame(width: 4, height: 4)
                             }
@@ -124,10 +127,11 @@ struct MemoryCalendarView: View {
                     ForEach(daySummaries) { entry in
                         SummaryTopicCard(
                             entry: entry,
-                            accentColor: MemoryPalette.neon(for: entry.id),
+                            accentColor: MemoryPalette.accent(for: entry),
                             writingScheduleIDs: memory.writingScheduleIDs,
                             isHighlighted: false, isDimmedBySelection: false,
                             onCopy: { memory.copyText($0) },
+                            onReviewSchedule: { memory.reviewSchedule(entryId: entry.id, scheduleId: $0, approve: $1) },
                             onAddCalendar: { memory.addScheduleToCalendar(entryId: entry.id, scheduleId: $0) },
                             onDelete: { memory.deleteSummary(entry) },
                             onHover: { _ in }, onTap: {}
@@ -136,7 +140,7 @@ struct MemoryCalendarView: View {
                     ForEach(dayClips) { clip in
                         ClipNotificationCard(
                             clip: clip, totalCount: min(dayClips.count, 5),
-                            accentColor: clip.summaryId.map(MemoryPalette.neon(for:)),
+                            accentColor: clip.source == .phoneWeChat ? MemoryPalette.wechatNeon : clip.summaryId.map(MemoryPalette.neon(for:)),
                             errorMessage: memory.failedClipErrors[clip.id],
                             isHighlighted: false, isDimmedBySelection: false,
                             onCopy: { memory.copyText($0) },

@@ -106,6 +106,8 @@ struct MemoryView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 8) {
+                phoneCheckButton
+
                 toolbarIconButton(
                     symbol: memory.isRunning ? "pause.fill" : "play.fill",
                     help: memory.isRunning ? "暂停采集" : "开始采集"
@@ -134,6 +136,25 @@ struct MemoryView: View {
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 10)
+    }
+
+    private var phoneCheckButton: some View {
+        Button { memory.runPhoneCheckNow() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: memory.isCheckingPhone ? "hourglass" : "iphone")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(memory.isCheckingPhone ? "查手机中…" : "查手机")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(MemoryPalette.wechatNeon)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(MemoryPalette.wechatNeon.opacity(0.16))
+            .overlay(Capsule().stroke(MemoryPalette.wechatNeon.opacity(0.45), lineWidth: 0.8))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(memory.isCheckingPhone)
+        .help("手动查一次微信更新")
     }
 
     private func toolbarIconButton(symbol: String, tint: Color = Theme.primary, help: String, action: @escaping () -> Void) -> some View {
@@ -178,7 +199,8 @@ struct MemoryView: View {
                 LazyVStack(spacing: 8) {
                     ForEach(memory.todayClips) { clip in
                         let isLinked = activeClipIds.contains(clip.id) || hoveredClipId == clip.id
-                        let accent = clip.summaryId.map(MemoryPalette.neon(for:))
+                        let linkedEntry = clip.summaryId.flatMap { sid in memory.todaySummaries.first(where: { $0.id == sid }) }
+                        let accent = linkedEntry.map(MemoryPalette.accent(for:)) ?? (clip.source == .phoneWeChat ? MemoryPalette.wechatNeon : nil)
                         ClipNotificationCard(
                             clip: clip,
                             totalCount: memory.todayClips.count,
@@ -218,7 +240,7 @@ struct MemoryView: View {
                 LazyVStack(spacing: 10) {
                     ForEach(memory.todaySummaries) { entry in
                         let isHighlighted = activeSummaryId == entry.id
-                        let accent = MemoryPalette.neon(for: entry.id)
+                        let accent = MemoryPalette.accent(for: entry)
                         SummaryTopicCard(
                             entry: entry,
                             accentColor: accent,
@@ -226,6 +248,7 @@ struct MemoryView: View {
                             isHighlighted: isHighlighted,
                             isDimmedBySelection: activeSummaryId != nil && !isHighlighted,
                             onCopy: { memory.copyText($0) },
+                            onReviewSchedule: { memory.reviewSchedule(entryId: entry.id, scheduleId: $0, approve: $1) },
                             onAddCalendar: { memory.addScheduleToCalendar(entryId: entry.id, scheduleId: $0) },
                             onDelete: {
                                 if pinnedSummaryId == entry.id { pinnedSummaryId = nil }
@@ -255,7 +278,7 @@ struct MemoryView: View {
             let focusedId = activeSummaryId
             for entry in memory.todaySummaries {
                 guard let target = summaryFrames[entry.id], target.intersects(viewport) else { continue }
-                let neon = MemoryPalette.neon(for: entry.id)
+                let neon = MemoryPalette.accent(for: entry)
                 let isFocused = focusedId == entry.id
                 let opacity: Double = focusedId == nil ? 0.65 : (isFocused ? 1.0 : 0.14)
                 let lineWidth: CGFloat = isFocused ? 2.2 : 1.35
@@ -291,7 +314,13 @@ struct MemoryView: View {
 
     private var topStatusIndicator: some View {
         HStack(spacing: 6) {
-            if let err = memory.lastError {
+            if memory.isCheckingPhone {
+                Text(memory.phoneCheckStatus.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MemoryPalette.wechatNeon)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else if let err = memory.lastError {
                 Text(err)
                     .font(.system(size: 11))
                     .foregroundStyle(.red.opacity(0.92))
@@ -302,12 +331,27 @@ struct MemoryView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.primary)
                     .lineLimit(1)
+            } else if case .error(let phoneErr) = memory.phoneCheckStatus {
+                Text("查手机：\(phoneErr)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             } else {
                 Text(memory.modelStatus.label)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
-                if memory.isRunning {
+                if memory.settings.phoneCheckEnabled, let nextPhone = memory.nextPhoneCheckAt {
+                    Text("·")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.tertiary)
+                    Text("查手机 \(Self.hmString(nextPhone))")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(MemoryPalette.wechatNeon.opacity(0.9))
+                        .lineLimit(1)
+                } else if memory.isRunning {
                     Text("·")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.tertiary)

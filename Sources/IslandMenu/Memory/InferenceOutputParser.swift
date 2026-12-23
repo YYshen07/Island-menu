@@ -9,6 +9,8 @@ struct InferenceInputItem: Sendable {
     let text: String
     let ocr: String
     let imageBase64: String?
+    var source: MemorySource = .clipboard
+    var chatTitle: String? = nil
 }
 
 struct ExistingMemoryContext: Sendable {
@@ -25,6 +27,8 @@ struct ParsedScheduleDraft: Sendable {
     let allDay: Bool?
     let location: String?
     let notes: String?
+    var owner: String? = nil
+    var evidence: String? = nil
 }
 
 struct ParsedCardDraft: Sendable {
@@ -56,6 +60,8 @@ enum InferenceOutputParser {
                                 "type": "object",
                                 "properties": [
                                     "title": ["type": "string"],
+                                    "evidence": ["type": "string"],
+                                    "owner": ["type": "string", "enum": ["self", "other", "uncertain"]],
                                     "timeText": ["type": "string"],
                                     "startIso": ["type": "string"],
                                     "endIso": ["type": "string"],
@@ -63,7 +69,7 @@ enum InferenceOutputParser {
                                     "location": ["type": "string"],
                                     "notes": ["type": "string"],
                                 ],
-                                "required": ["title", "timeText", "startIso", "endIso", "allDay", "location", "notes"],
+                                "required": ["owner", "evidence", "title", "timeText", "startIso", "endIso", "allDay", "location", "notes"],
                                 "additionalProperties": false,
                             ],
                         ],
@@ -469,7 +475,9 @@ enum InferenceOutputParser {
                 endIso: (sc["endIso"] ?? sc["end_iso"]) as? String,
                 allDay: (sc["allDay"] ?? sc["all_day"]).map { parseBool($0) },
                 location: sc["location"] as? String,
-                notes: sc["notes"] as? String
+                notes: sc["notes"] as? String,
+                owner: sc["owner"] as? String,
+                evidence: sc["evidence"] as? String
             )
         }
     }
